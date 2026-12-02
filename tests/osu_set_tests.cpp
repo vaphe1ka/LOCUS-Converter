@@ -1,11 +1,15 @@
 #include <algorithm>
-#include "app/song_library.h"
+#include "app/converter.h"
+#include "app/background_job.h"
+#include "app/package_validation.h"
+#include "app/song_archive.h"
+#include "core/timed_route.h"
 #include "app/taiko_audio.h"
 #include "app/editor_waveform.h"
 #include "app/pcm_decoder.h"
 #include "app/taiko_spectrum_analyzer.h"
 #include "core/taiko_audio_context.h"
-#include "app/osu_set_import.h"
+
 #include "app/local_identity.h"
 #include "song_fixture.h"
 #include <miniz.h>
@@ -14,6 +18,7 @@
 #include <iostream>
 #include <iterator>
 #include <stdexcept>
+#include <thread>
 
 namespace fs=std::filesystem;
 using namespace locus::app;
@@ -200,70 +205,97 @@ int main() {
     Check(AnalyzeTaikoAudio("bad",MusicFileType::Ogg,500).attacks.empty(),"invalid Vorbis");
     const auto osz=temp.path/"set.osz";
     Archive(osz,audio,true);
-    SongLibrary library(temp.path/"Songs");
+    using namespace locus::converter;
     std::string error;
-    fs::path installed;
     std::atomic<bool> cancel{true};
-    Check(!library.ImportOsuSet(osz,{},installed,error,&cancel) && installed.empty() &&
-        library.ChartCount()==0,"cancelled OSZ does not publish");
-    Check(library.ImportOsuSet(osz,{},installed,error),error);
-    Check(library.Songs().size()==1 && library.ChartCount()==2,"all taiko maps");
-    const auto& song=library.Songs().front();
+    Check(!Open(osz,error,&cancel),"cancelled OSZ read");
+    const auto source=Open(osz,error);
+    Check(source && source->maps.size()==2,error);
+    Check(!Generate(*source,{0},{},error,&cancel),"cancelled OSZ generation");
+    const auto set=Generate(*source,SelectAll(source->maps.size()),{},error);
+    Check(set && set->charts.size()==2,error);
+    const auto& song=set->manifest;
     Check(song.title=="曲" && song.artist=="Artist" && song.mapper=="Mapper","metadata");
     Check(song.previewStartMs==250 && song.tempoMap.size()==2 && song.tempoMap[1].bpm==150,"timing");
-    Check(fs::exists(song.backgroundImage) && fs::exists(song.audioFile),"assets");
-    const auto installedAudio=AnalyzeInstalledTaikoAudio(song.audioFile,2200);
-    Check(installedAudio.At(500).strength==envelope.At(500).strength,"active pack track");
-    for (const auto& diff:song.charts) {
-        LoadedChart chart;
-        Check(diff.CopyPayload(chart,error),error);
+    Check(!set->artwork.empty() && set->audio==audio,"assets preserved");
+    for (const auto& chart:set->charts) {
         Check(ValidHeading(chart.route.turns[0].direction),"valid converted first hit");
         Check(chart.route.turns.size()==4 && chart.route.turns.back().timeMs==2200,"timestamps");
     }
     const auto bad=temp.path/"bad.osz";
     Archive(bad,audio,false);
-    Check(!library.ImportOsuSet(bad,{TaikoGrid::HalfSpeed},installed,error),"missing audio must fail");
-    Check(installed.empty() && library.Songs().size()==1,"failed import must not publish");
+    const auto incomplete=Open(bad,error);
+    Check(incomplete && !Generate(*incomplete,{0},{},error),"missing audio must fail");
+    const auto loose=temp.path/"map.osu";
+    { std::ofstream out(loose); out<<Map("Loose",1,""); }
+    const auto looseSource=Open(loose,error);
+    Check(looseSource && looseSource->maps.size()==1,error);
     // Real osu! archives sometimes label PNG backgrounds as JPEG.
     const auto mislabeled=temp.path/"mislabeled.osz";
     Archive(mislabeled,audio,true,"bg.jpg");
-    SongLibrary normalized(temp.path/"Normalized");
     TaikoOptions options;
     options.weights.Set(TaikoWeight::Diagonals,0);
-    Check(normalized.ImportOsuSet(mislabeled,options,installed,error),error);
-    for (const auto& diff:normalized.Songs().front().charts) {
-        LoadedChart chart;
-        Check(diff.CopyPayload(chart,error),error);
+    options.weights.Set(TaikoWeight::Comfort,7.125);
+    const auto preset=temp.path/"custom.json";
+    Check(SavePreset(preset,options,error),error);
+    TaikoOptions loaded;
+    Check(LoadPreset(preset,loaded,error) && options==loaded,"preset round trip");
+    { std::ofstream out(preset); out<<"{}"; }
+    Check(!LoadPreset(preset,loaded,error) && options==loaded,"failed load preserves options");
+    const auto normalizedSource=Open(mislabeled,error);
+    Check(bool(normalizedSource),error);
+    const auto normalized=Generate(*normalizedSource,{0,1},options,error);
+    Check(normalized && normalized->charts.size()==2,error);
+    for (const auto& chart:normalized->charts)
         Check(std::none_of(chart.route.turns.begin(),chart.route.turns.end(),
             [](const auto& turn){return IsDiagonal(turn.direction);}),"OSZ applies weights to every difficulty");
-    }
-    Check(normalized.Songs().size()==1 && normalized.ChartCount()==2,"mislabeled background set");
-    Check(normalized.Songs().front().backgroundImage.filename()=="background.png",
-          "background normalized by signature");
+    Check(normalized->manifest.backgroundFile=="background.png","artwork normalized by signature");
     const auto exported=temp.path/"normalized.locuspack";
-    Check(normalized.ExportPackage(installed,exported,error),error);
-    // The target difficulty must produce the same route with or without a
-    // sibling chart (including a sibling with a different end timestamp).
+    Check(!Export(*normalized,{1},exported,error,&cancel) && !fs::exists(exported),"cancelled export");
+    Check(Export(*normalized,{1},exported,error),error);
+    const auto extracted=temp.path/"extracted";
+    fs::create_directory(extracted);
+    ValidatedPackage checked;
+    Check(ExtractSongSetArchive(exported,extracted,error) &&
+        ValidateStagedPackage(extracted,checked,error),error);
+    Check(checked.difficulties.size()==1,"only the selected difficulty was exported");
+    const auto& packed=checked.difficulties.begin()->second;
+    Check(packed.chart.difficultyId==normalized->charts[1].difficultyId,"selected difficulty ID");
+    auto reloaded=packed.chart;
+    Check(PrepareChartForSong(reloaded,4.0,error),error);
+    TimedRoute route;
+    Check(route.Compile(reloaded.route,reloaded.offsetSeconds),"game route compiles for a generated pack");
+
     const auto alone=temp.path/"alone.osz",withSibling=temp.path/"with-sibling.osz";
     Archive(alone,audio,true,"bg.png",false);
     Archive(withSibling,audio,true,"bg.png",true,true);
-    SongLibrary standalone(temp.path/"Standalone"), combined(temp.path/"Combined");
-    Check(standalone.ImportOsuSet(alone,{},installed,error),error);
-    Check(combined.ImportOsuSet(withSibling,{},installed,error),error);
-    const auto readHard=[&](const SongLibrary& lib) {
-        for (const auto& set:lib.Songs()) for (const auto& diff:set.charts) {
-            LoadedChart chart;
-            Check(diff.CopyPayload(chart,error),error);
-            if (chart.title=="Hard") return chart;
-        }
+    const auto single=Open(alone,error), combined=Open(withSibling,error);
+    Check(single && combined,error);
+    const auto singleSet=Generate(*single,{0},{},error);
+    const auto combinedSet=Generate(*combined,SelectAll(combined->maps.size()),{},error);
+    Check(singleSet && combinedSet,error);
+    const auto readHard=[](const GeneratedSet& result) {
+        for (const auto& chart:result.charts) if (chart.title=="Hard") return chart;
         throw std::runtime_error("Missing target difficulty");
     };
-    const auto singleChart=readHard(standalone),batchChart=readHard(combined);
+    const auto singleChart=readHard(*singleSet),batchChart=readHard(*combinedSet);
     Check(singleChart.route.turns.size()==batchChart.route.turns.size(),"independent note count");
     for (std::size_t k=0;k<singleChart.route.turns.size();++k) {
         const auto& x=singleChart.route.turns[k];
         const auto& y=batchChart.route.turns[k];
         Check(x.timeMs==y.timeMs && x.direction==y.direction,"independent difficulty generation");
     }
+    BackgroundJob<bool> job;
+    job.Start("Starting",[](auto& state) {
+        while (!state.cancel.load(std::memory_order_relaxed)) std::this_thread::yield();
+        return true;
+    });
+    Check(job.Busy() && !job.Poll(),"UI polling is nonblocking");
+    job.Cancel();
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+    std::optional<bool> complete;
+    while (!(complete=job.Poll()) && std::chrono::steady_clock::now()<deadline)
+        std::this_thread::yield();
+    Check(complete && *complete && !job.Busy(),"cancel is handed to the background job");
     std::cout<<"OSZ conversion checks passed\n";
 }

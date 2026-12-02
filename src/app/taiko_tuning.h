@@ -1,6 +1,7 @@
 #pragma once
 #include "core/osu_taiko.h"
 #include <iomanip>
+#include <optional>
 #include <locale>
 #include <sstream>
 

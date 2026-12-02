@@ -1,0 +1,49 @@
+# LOCUS-Converter
+
+Standalone C++ desktop app and CLI for converting native osu!taiko maps to
+[LOCUS](https://github.com/vaphe1ka/LOCUS) Song Sets. Use **Open** to load an OSU
+or OSZ file, select its difficulties, set the generation parameters, then
+choose **Generate**. In **Preview**, click a difficulty to see its route,
+Difficulty and note density. **Play** and the timeline let you review the
+route against the music. The checkboxes select difficulties for **Export pack**.
+Import the resulting `.locuspack` from Song Setup in LOCUS.
+
+## Build and run
+
+On Windows, install CMake 3.25+, Visual Studio 2022 with Desktop development
+with C++, and Git. Run `build_and_run.bat`. To package a build, run
+`cmake --install build/windows --config Release --prefix build/portable`.
+
+For the portable CLI and tests:
+
+```sh
+cmake -S . -B build/core -DCMAKE_BUILD_TYPE=Release -DLOCUS_BUILD_TESTS=ON -DLOCUS_BUILD_BENCHMARKS=ON
+cmake --build build/core --parallel 2
+ctest --test-dir build/core --output-on-failure --no-tests=error
+./build/core/locus-convert list path/to/source.osz
+./build/core/locus-convert convert path/to/source.osz output.locuspack --difficulty 0
+./build/core/locus-converter-bench
+```
+
+Omit `--difficulty` to convert every supported difficulty; repeat the flag to
+choose several indices. Pass `--preset settings.json` to use a preset saved
+in the desktop app. The existing generator uses stable tie-breaking, so
+identical input and parameters yield identical routes. New Song Set and
+difficulty IDs are generated per run.
+
+## Architecture and dependency updates
+
+The source reader and CPU PCM decoder are optional LOCUS SDK targets. The
+parser, audio features and generator live in `locus_generator`. Both desktop
+and CLI use `locus_converter` for batch selection, presets and the existing
+native pack codec. The desktop runs file reads, audio analysis, generation
+and pack export on a worker and publishes completed results on the UI thread.
+
+The SDK SHA is pinned in `cmake/locus_sdk.cmake`. For coordinated local work,
+configure with `-DFETCHCONTENT_SOURCE_DIR_LOCUS_SDK=/absolute/path/to/LOCUS`.
+Bump the pin only after running the converter tests and checking the output in
+the game. Build-time downloads are cached by CMake. Conversion works offline.
+
+- [Generator and parameter reference](docs/GENERATOR.md)
+- [Converter roadmap](docs/ROADMAP.md)
+- [Native package contract](https://github.com/vaphe1ka/LOCUS/blob/main/docs/SONG_SETS.md)
