@@ -1,0 +1,29 @@
+name: Import filtered LOCUS Converter history
+on:
+  push:
+    branches: [migration/import]
+    paths: [.github/workflows/import-locus.yml]
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: |
+          set -euo pipefail
+          python3 -m pip install git-filter-repo==2.47.0
+          git clone --single-branch --branch migration/baseline-1c2add18 https://github.com/vaphe1ka/LOCUS.git "$RUNNER_TEMP/filtered"
+          git -C "$RUNNER_TEMP/filtered" filter-repo --force --path .gitignore --path LICENSE --path COMMUNITY_CONTENT_PERMISSION.md --path-glob 'src/core/taiko_*' --path-glob 'src/core/osu_taiko.*' --path-glob 'src/app/taiko_*' --path src/app/rml_taiko_tuning.h --path src/app/osu_set_import.h --path src/app/osu_set_import.cpp --path tests/osu_taiko_tests.cpp --path tests/osu_set_tests.cpp --path tests/fixtures/hitsounds/ --path docs/SONG_SETS.md
+          base64 -d converter.patch.gz.b64 | gzip -d > "$RUNNER_TEMP/converter.patch"
+          git fetch origin main
+          git fetch "$RUNNER_TEMP/filtered" HEAD
+          git switch --detach FETCH_HEAD
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git apply --index "$RUNNER_TEMP/converter.patch"
+          test "$(git write-tree)" = "831ebd78163067c3622f9367a8a7a0cd9986e2d2"
+          git commit -m "Ship standalone converter with desktop preview, CLI and native pack export"
+          git merge -s ours --no-ff --allow-unrelated-histories origin/main -m "Import LOCUS Converter history"
+          git push origin HEAD:refs/heads/migration/candidate
