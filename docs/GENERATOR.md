@@ -2,17 +2,16 @@
 
 ## Import osu!taiko difficulty
 
-In LOCUS-Converter choose **Open**, select a native mode-1 `.osu` or `.osz` file,
-and choose the conversion settings once for the batch. Click each setting or
-press **S** (style), **G** (grid), **R** (motif repeats), then **Y** to import.
-**N / Esc** cancels. The editor remembers the last accepted configuration for
-the next batch in the same session. Cancel discards edits to that configuration.
+Open a native mode-1 `.osu` or `.osz`, select one or more difficulties
+and set the style, grouping grid and repeat policy in **Parameters**. Use
+**Generate** to preview a result, and **Cancel** to stop a running job.
+Saved presets capture every parameter, including weights hidden by the
+currently selected style.
 
-**Adjust weights** opens the following Musical controls. Each slider covers
-zero to twice its own default (capped at 10), in 0.01 increments. Numeric fields
+Each slider covers zero to twice its own default (capped at 10), in
+0.01 increments. Click a numeric field, enter the value and press Enter. Fields
 accept finite values from 0 to 10, including values above the slider and finer
-fractional precision. The default
-appears in parentheses. Single-coefficient terms show their actual value (e.g.
+fractional precision. Single-coefficient terms show their actual value (e.g.
 cardinal jack 2.00, diagonal jack 2.80, cardinal reversal 1.40, diagonal reversal
 2.60, overall comfort 1.20); composite terms use a relative multiplier (default
 1.00). Gesture weights express preferences. A gesture can still win when it fits the rhythm especially
@@ -174,8 +173,7 @@ lower local strain or better key balance. The theme comparison uses the full
 eight-direction gesture. Flow and Literal repeats bypass this multi-phrase
 orientation search.
 
-For a loose map added to a saved Song Set, Musical reads the set's current
-WAV/MP3/OGG Vorbis. New sets use the referenced audio, analysed once for all difficulties.
+Musical analyzes the referenced WAV/MP3/OGG Vorbis once for all selected difficulties.
 A 10 ms envelope follows rises in low, middle and high band energy. Distinct
 attacks can accent a mapped note or distinguish two recurring voices within a
 single-colour phrase. A second streaming analysis uses native-rate Hann-window
@@ -212,7 +210,7 @@ Native packages continue to require matching signatures and extensions.
 
 All styles keep one note per source object at its exact start time, including
 rolls and spinners. Duplicate timestamps are rejected. The output is a normal
-editable LOCUS difficulty with a new identity. Use **TEST** to play it.
+editable LOCUS difficulty with a new identity. Preview the route in the converter or play the exported pack in LOCUS.
 
 The OSZ converter can export a new Song Set with every selected native taiko
 difficulty, shared audio, first supported referenced background, metadata and
@@ -224,4 +222,25 @@ is bounded and only referenced assets are materialized under fixed safe names.
 Publication is atomic after package validation. Loose osu files can also be
 converted to a new set using their sibling audio and background files.
 
+## Shared motif articulation
 
+Shared Taiko articulation is re-auditioned after chart-wide orientation.
+Independent accent proposals are reconciled into one complete motif before
+emission; contiguous repetitions carry the candidate's actual finger/coordination
+history rather than reusing the old state at each boundary. The strongest common
+accent supplies both possible chord-side candidates to the existing objective,
+without requiring any fixed number of diagonal hits.
+
+For repeated Musical motifs, common inferred metrical accents also contribute
+shared evidence. The continuous confidence approaches one as repetitions
+accumulate, falls with partial support, and follows the motif weight. Only
+inferred salience receives this additional term: explicit strong/audio accents
+are not doubled. The cardinal alternative remains available and hard bans
+still precede every musical reward.
+
+Musical phrase segmentation retains a complete metrically accented group
+when it consists of exact repeated smaller rhythmic cells with differing
+metrical salience. This allows the shared articulation to distinguish
+stronger and weaker beats without independently decorating repetitions.
+Flow retains the smaller rhythm-only cell. No new note or forced chord
+is introduced; the existing shared candidate objective decides articulation.
