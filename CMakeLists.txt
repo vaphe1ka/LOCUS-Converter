@@ -42,7 +42,14 @@ if(LOCUS_CONVERTER_DESKTOP)
     if(WIN32)
         target_link_libraries(locus-converter PRIVATE comdlg32)
     endif()
+    include(cmake/desktop_font.cmake)
+    add_custom_command(TARGET locus-converter POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:locus-converter>/ui-fonts"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            ${LOCUS_CONVERTER_FONT_FILES} "$<TARGET_FILE_DIR:locus-converter>/ui-fonts"
+        VERBATIM)
     install(TARGETS locus-converter RUNTIME DESTINATION ".")
+    install(FILES ${LOCUS_CONVERTER_FONT_FILES} DESTINATION ui-fonts)
 endif()
 
 if(LOCUS_BUILD_TESTS)
@@ -55,6 +62,10 @@ if(LOCUS_BUILD_TESTS)
     target_include_directories(locus_osu_set_tests PRIVATE "${locus_sdk_SOURCE_DIR}/tests")
     target_compile_definitions(locus_osu_set_tests PRIVATE LOCUS_AUDIO_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/hitsounds")
     add_test(NAME locus_osu_set_export COMMAND locus_osu_set_tests)
+    add_executable(locus_converter_preview_tests tests/preview_route_tests.cpp)
+    target_include_directories(locus_converter_preview_tests PRIVATE "${PROJECT_SOURCE_DIR}/src")
+    target_link_libraries(locus_converter_preview_tests PRIVATE LOCUS::Core)
+    add_test(NAME locus_converter_preview_route COMMAND locus_converter_preview_tests)
 endif()
 if(LOCUS_BUILD_BENCHMARKS)
     add_executable(locus-converter-bench benchmarks/converter_bench.cpp)

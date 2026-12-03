@@ -2,10 +2,12 @@
 #include "app/converter.h"
 #include "app/file_dialog.h"
 #include "app/taiko_tuning.h"
-#include "core/timed_route.h"
+#include "app/preview_route.h"
 #include <raylib.h>
 #include <algorithm>
+#include <fstream>
 #include <iomanip>
+#include <iterator>
 #include <sstream>
 
 namespace {
@@ -18,15 +20,44 @@ constexpr Color ink{237,241,250,255}, quiet{165,176,195,255}, accent{96,225,182,
 constexpr Color caution{255,175,149,255};
 constexpr float margin=20;
 
+// One scalable font atlas for the entire desktop. Load the packaged OFL
+// face relative to the executable, independently of the working directory.
+Font uiFont{};
+
+void LoadUiFont() {
+    uiFont=GetFontDefault();
+    const auto path=fs::u8path(GetApplicationDirectory())/"ui-fonts"/"NotoSans-Regular.ttf";
+    std::ifstream input(path,std::ios::binary);
+    if (!input) return;
+    const std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(input)),
+                                           std::istreambuf_iterator<char>());
+    if (bytes.empty() || bytes.size()>16*1024*1024) return;
+    std::vector<int> glyphs;
+    const auto add=[&](int first,int last) {
+        for (int c=first;c<=last;++c) glyphs.push_back(c);
+    };
+    add(0x20,0x17f);   // Basic and extended Latin
+    add(0x370,0x52f);  // Greek and Cyrillic
+    add(0x2000,0x206f); // Common punctuation
+    add(0x20a0,0x20cf);
+    const auto font=LoadFontFromMemory(".ttf",bytes.data(),static_cast<int>(bytes.size()),
+                                      48,glyphs.data(),static_cast<int>(glyphs.size()));
+    if (font.texture.id!=0 && font.texture.id!=GetFontDefault().texture.id) {
+        uiFont=font;
+        SetTextureFilter(uiFont.texture,TEXTURE_FILTER_BILINEAR);
+    }
+}
+
 void Text(const std::string& text,float x,float y,int size=18,Color color=ink) {
-    DrawText(text.c_str(),static_cast<int>(x),static_cast<int>(y),size,color);
+    DrawTextEx(uiFont,text.c_str(),{x,y},static_cast<float>(size),1.0f,color);
 }
 bool Hover(Rectangle rect) { return CheckCollisionPointRec(GetMousePosition(),rect); }
 bool Click(Rectangle rect) { return Hover(rect) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT); }
 bool Button(Rectangle rect,const std::string& label,bool enabled=true,bool active=false) {
     DrawRectangleRec(rect,active && enabled ? accent : enabled && Hover(rect) ? Color{56,68,88,255} : raised);
     const int size=17;
-    Text(label,rect.x+(rect.width-MeasureText(label.c_str(),size))/2,rect.y+9,size,
+    const auto extent=MeasureTextEx(uiFont,label.c_str(),static_cast<float>(size),1.0f);
+    Text(label,rect.x+(rect.width-extent.x)/2,rect.y+(rect.height-extent.y)/2,size,
          active && enabled ? background : enabled ? ink : quiet);
     return enabled && Click(rect);
 }
@@ -373,10 +404,10 @@ private:
             return Vector2{canvas.x+canvas.width*.5f+static_cast<float>(point.x-center.x)*scale,
                 canvas.y+canvas.height*.5f+static_cast<float>(point.y-center.y)*scale};
         };
-        route_.Window(time_-1.25,time_+2.75,spans_);
+        PreparePreviewSpans(route_,time_,spans_);
         Clip(canvas);
         for (const auto& span:spans_) {
-            DrawLineEx(project(span.from),project(span.to),3,span.toSeconds<time_?quiet:accent);
+            DrawLineEx(project(span.from),project(span.to),3,accent);
             DrawCircleV(project(span.to),3,ink);
         }
         DrawCircleV(project(center),7,accent);
@@ -406,12 +437,15 @@ int main() {
     SetWindowMinSize(850,600);
     SetExitKey(KEY_NULL);
     SetTargetFPS(60);
+    LoadUiFont();
     InitAudioDevice();
     {
         Desktop desktop;
         while (!WindowShouldClose()) desktop.Frame();
     }
     if (IsAudioDeviceReady()) CloseAudioDevice();
+    if (uiFont.texture.id!=0 && uiFont.texture.id!=GetFontDefault().texture.id)
+        UnloadFont(uiFont);
     CloseWindow();
     return 0;
 }

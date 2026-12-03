@@ -47,3 +47,5 @@ the game. Build-time downloads are cached by CMake. Conversion works offline.
 - [Generator and parameter reference](docs/GENERATOR.md)
 - [Converter roadmap](docs/ROADMAP.md)
 - [Native package contract](https://github.com/vaphe1ka/LOCUS/blob/main/docs/SONG_SETS.md)
+
+The desktop uses a pinned Noto Sans face (OFL-1.1), bundled next to the executable in `ui-fonts/`. Preview renders only the route ahead of the current marker, including when seeking or pausing.
