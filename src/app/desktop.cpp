@@ -179,12 +179,14 @@ private:
         });
     }
     void OpenFileDialog(FileDialog type) {
-        const auto path=ChooseFile(type);
+        const auto suggested=type==FileDialog::Pack && generated_ ?
+            SuggestedPackFilename(*generated_,Selected(exportSelection_)) : std::string{};
+        const auto path=ChooseFile(type,fs::u8path(suggested));
         if (!path.empty()) HandlePath(type,path);
 #ifndef _WIN32
         else {
             pathDialog_=type;
-            pathField_.clear();
+            pathField_=suggested;
         }
 #endif
     }

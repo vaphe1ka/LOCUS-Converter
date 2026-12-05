@@ -6,12 +6,17 @@ or OSZ file, select its difficulties, set the generation parameters, then
 choose **Generate**. In **Preview**, click a difficulty to see its route,
 Difficulty and note density. **Play** and the timeline let you review the
 route against the music. The checkboxes select difficulties for **Export pack**.
+The save dialog suggests the song title (plus the difficulty when exporting
+one chart), with Windows-safe filename characters. You can edit the name.
 Import the resulting `.locuspack` from Song Setup in LOCUS.
 
 ## Build and run
 
 On Windows, install CMake 3.25+, Visual Studio 2022 with Desktop development
-with C++, and Git. Run `build_and_run.bat`. To package a build, run
+with C++, and Git. Run `build_and_run.bat`. It pulls the current branch's
+upstream with `git pull --ff-only` before building; dirty or diverged trees
+stop the launcher. Set `LOCUS_SKIP_PULL=1` explicitly to build local changes
+or a pinned checkout. To package a build, run
 `cmake --install build/windows --config Release --prefix build/portable`.
 
 For the portable CLI and tests:

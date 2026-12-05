@@ -27,6 +27,8 @@ struct GeneratedSet {
 std::shared_ptr<SourceSet> Open(const std::filesystem::path& path, std::string& error,
                                 const std::atomic<bool>* cancel = nullptr);
 Selection SelectAll(std::size_t count);
+// Suggested portable filename, never a path. A single selection includes its difficulty.
+std::string SuggestedPackFilename(const GeneratedSet& set,const Selection& selection);
 std::shared_ptr<GeneratedSet> Generate(const SourceSet& source, const Selection& selection,
     const core::TaikoOptions& options, std::string& error,
     const std::atomic<bool>* cancel = nullptr, const Progress& progress = {});

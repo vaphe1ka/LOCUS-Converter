@@ -69,6 +69,39 @@ Selection SelectAll(std::size_t count) {
     return selection;
 }
 
+std::string SuggestedPackFilename(const GeneratedSet& set,const Selection& selection) {
+    std::string label=set.manifest.title;
+    if (selection.size()==1 && selection.front()<set.charts.size()) {
+        const auto& difficulty=set.charts[selection.front()].title;
+        if (!difficulty.empty() && difficulty!=label) label+=" ["+difficulty+"]";
+    }
+    std::string safe;
+    std::size_t offset=0;
+    while (offset<label.size()) {
+        const auto start=offset;
+        std::uint32_t cp=0;
+        if (!core::utf8::Next(label,offset,cp)) break;
+        const bool forbidden=core::utf8::IsControl(cp) ||
+            (cp<128 && std::string_view("<>:\"/\\|?*").find(static_cast<char>(cp))!=std::string_view::npos);
+        if (safe.size()+(forbidden?1:offset-start)>200) break;
+        if (forbidden) safe+='-';
+        else safe.append(label,start,offset-start);
+    }
+    while (!safe.empty() && (safe.back()=='.' || safe.back()==' ')) safe.pop_back();
+    const auto first=safe.find_first_not_of(" .");
+    if (first==std::string::npos) safe="LOCUS Pack";
+    else safe.erase(0,first);
+    // Windows device names are reserved even when followed by an extension.
+    auto stem=safe.substr(0,safe.find('.'));
+    while (!stem.empty() && stem.back()==' ') stem.pop_back();
+    for (auto& ch:stem) if (ch>='a' && ch<='z') ch=static_cast<char>(ch-'a'+'A');
+    if (stem=="CON" || stem=="PRN" || stem=="AUX" || stem=="NUL" || stem=="CONIN$" || stem=="CONOUT$" ||
+        ((stem.rfind("COM",0)==0 || stem.rfind("LPT",0)==0) &&
+         ((stem.size()==4 && stem[3]>='0' && stem[3]<='9') || stem.substr(3)==u8"¹" ||
+          stem.substr(3)==u8"²" || stem.substr(3)==u8"³"))) safe.insert(0,"_");
+    return safe+".locuspack";
+}
+
 std::shared_ptr<SourceSet> Open(const fs::path& path, std::string& error,
                                 const std::atomic<bool>* cancel) {
     if (!CheckCancel(cancel,error)) return {};

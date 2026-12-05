@@ -4,6 +4,7 @@
 #include "app/package_validation.h"
 #include "app/song_archive.h"
 #include "core/timed_route.h"
+#include "core/utf8.h"
 #include "app/taiko_audio.h"
 #include "app/editor_waveform.h"
 #include "app/pcm_decoder.h"
@@ -216,6 +217,19 @@ int main() {
     Check(set && set->charts.size()==2,error);
     const auto& song=set->manifest;
     Check(song.title=="曲" && song.artist=="Artist" && song.mapper=="Mapper","metadata");
+    Check(SuggestedPackFilename(*set,{0,1})==u8"曲.locuspack","multi-difficulty filename");
+    Check(SuggestedPackFilename(*set,{0})==u8"曲 ["+set->charts[0].title+"].locuspack","single-difficulty filename");
+    GeneratedSet names;
+    names.manifest.title="CON";
+    Check(SuggestedPackFilename(names,{})=="_CON.locuspack","reserved filename");
+    names.manifest.title="a/b:c?* .";
+    Check(SuggestedPackFilename(names,{})=="a-b-c--.locuspack","unsafe filename characters");
+    names.manifest.title="...";
+    Check(SuggestedPackFilename(names,{})=="LOCUS Pack.locuspack","empty sanitized filename");
+    names.manifest.title.clear();
+    for (int i=0;i<100;++i) names.manifest.title+=u8"曲";
+    const auto longName=SuggestedPackFilename(names,{});
+    Check(longName.size()<=211 && utf8::Valid(longName),"bounded Unicode filename");
     Check(song.previewStartMs==250 && song.tempoMap.size()==2 && song.tempoMap[1].bpm==150,"timing");
     Check(!set->artwork.empty() && set->audio==audio,"assets preserved");
     for (const auto& chart:set->charts) {
