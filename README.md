@@ -16,8 +16,8 @@ and choose an existing output directory. Each source produces its own pack
 with all supported difficulties. The batch runs sequentially in the background,
 continues after errors and shows per-source results; Cancel keeps completed packs.
 Existing files are never replaced: duplicate names get numbered suffixes.
-The destination filesystem must support hard links for atomic no-overwrite export
-(e.g. NTFS or ext4).
+On Linux the destination filesystem must support hard links (e.g. ext4).
+Windows uses a no-replace rename, including on FAT/exFAT.
 
 ## Build and run
 

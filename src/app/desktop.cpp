@@ -117,7 +117,7 @@ public:
                     for (auto& ch:ext) if (ch>='A' && ch<='Z') ch=static_cast<char>(ch-'A'+'a');
                     if (ext==".osu" || ext==".osz") paths.push_back(std::move(path));
                 }
-                if (paths.size()==1) OpenPath(paths.front());
+                if (paths.size()==1 && !batchMode_) OpenPath(paths.front());
                 else if (!paths.empty()) QueueBatch(std::move(paths));
                 UnloadDroppedFiles(files);
             }

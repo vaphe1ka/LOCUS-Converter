@@ -11,6 +11,11 @@
 #include <cmath>
 #include <fstream>
 #include <numeric>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 namespace locus::converter {
 namespace fs = std::filesystem;
@@ -257,9 +262,8 @@ BatchResult ConvertBatch(const std::vector<fs::path>& sources,const fs::path& di
     if (!fs::is_directory(directory,ec) || ec) {
         result.error="Choose an existing output directory.";return result;
     }
-    // Stage under the destination, on the same filesystem. A hard-link
-    // commit is atomic and fails rather than replacing an occupied filename.
-    // On filesystems without hard links, fail safely instead of overwriting.
+    // Stage under the destination, on the same filesystem. Commit without
+    // replacing any existing filename (Windows rename or POSIX hard link).
     Stage stage{directory/(".locus-batch-"+NewLocalId())};
     if (!fs::create_directory(stage.path,ec) || ec) {
         stage.path.clear();result.error="Cannot create batch staging directory.";return result;
@@ -288,7 +292,17 @@ BatchResult ConvertBatch(const std::vector<fs::path>& sources,const fs::path& di
                                 fs::u8path(base.stem().u8string()+" ("+std::to_string(suffix)+").locuspack");
                             const auto target=directory/name;
                             ec.clear();
+#ifdef _WIN32
+                            // No REPLACE_EXISTING: also works on FAT/exFAT.
+                            if (!MoveFileExW(packed.c_str(),target.c_str(),0)) {
+                                const auto failure=GetLastError();
+                                ec=(failure==ERROR_FILE_EXISTS || failure==ERROR_ALREADY_EXISTS) ?
+                                    std::make_error_code(std::errc::file_exists) :
+                                    std::error_code(static_cast<int>(failure),std::system_category());
+                            }
+#else
                             fs::create_hard_link(packed,target,ec);
+#endif
                             if (!ec) {item.output=target;item.error.clear();break;}
                             if (ec!=std::errc::file_exists) {
                                 item.error="Cannot publish pack without overwriting: "+ec.message();break;
