@@ -87,6 +87,7 @@ struct Outcome {
     std::shared_ptr<SourceSet> source;
     std::shared_ptr<GeneratedSet> generated;
     std::string message;
+    std::optional<BatchResult> batch;
     bool ok=false;
 };
 
@@ -109,7 +110,15 @@ public:
             if (auto out=job_.Poll()) Apply(std::move(*out));
             if (!job_.Busy() && IsFileDropped()) {
                 const auto files=LoadDroppedFiles();
-                if (files.count) OpenPath(fs::u8path(files.paths[0]));
+                std::vector<fs::path> paths;
+                for (unsigned i=0;i<files.count;++i) {
+                    auto path=fs::u8path(files.paths[i]);
+                    auto ext=path.extension().u8string();
+                    for (auto& ch:ext) if (ch>='A' && ch<='Z') ch=static_cast<char>(ch-'A'+'a');
+                    if (ext==".osu" || ext==".osz") paths.push_back(std::move(path));
+                }
+                if (paths.size()==1) OpenPath(paths.front());
+                else if (!paths.empty()) QueueBatch(std::move(paths));
                 UnloadDroppedFiles(files);
             }
             if (track_.ctxData && playing_) UpdateMusicStream(track_);
@@ -120,7 +129,8 @@ public:
             const float left=std::clamp(width*.28f,270.0f,390.0f);
             const Rectangle sources{margin,135,left,height-190};
             const Rectangle main{sources.x+sources.width+margin,135,width-left-3*margin,height-190};
-            Sources(sources);
+            if (batchMode_) BatchPanel(sources);
+            else Sources(sources);
             if (settings_) Settings(main);
             else Preview(main);
             const auto state=job_.Busy() ? job_.Status() : status_;
@@ -141,6 +151,11 @@ private:
     void Apply(Outcome out) {
         status_=std::move(out.message);
         error_=!out.ok;
+        if (out.batch) {
+            batchResult_=std::move(*out.batch);
+            batchMode_=true;
+            return;
+        }
         if (out.source) {
             CloseTrack();
             source_=std::move(out.source);
@@ -164,6 +179,68 @@ private:
             }
             settings_=false;
         }
+    }
+    void QueueBatch(std::vector<fs::path> paths) {
+        if (job_.Busy()) return;
+        for (auto& path:paths) if (std::find(batchSources_.begin(),batchSources_.end(),path)==batchSources_.end())
+            batchSources_.push_back(std::move(path));
+        batchMode_=true;settings_=true;batchResult_.reset();batchScroll_=0;
+        status_="Choose Batch export to convert all queued sources";
+        error_=false;
+    }
+    void OpenSources(bool batch) {
+#ifdef _WIN32
+        auto paths=ChooseSources();
+        if (paths.empty()) return;
+        if (!batch && paths.size()==1) {batchMode_=false;OpenPath(paths.front());}
+        else QueueBatch(std::move(paths));
+#else
+        batchMode_=batch;
+        OpenFileDialog(FileDialog::Source);
+#endif
+    }
+    void StartBatch(const fs::path& directory) {
+        if (batchSources_.empty() || job_.Busy() || directory.empty()) return;
+        const auto sources=batchSources_;
+        const auto options=options_;
+        batchResult_.reset();
+        job_.Start("Preparing batch",[sources,options,directory](auto& state) {
+            Outcome out;
+            auto batch=ConvertBatch(sources,directory,options,&state.cancel,
+                [&state](const std::string& phase){state.Report(phase);});
+            const auto done=batch.Succeeded();
+            out.message=batch.error.empty() ?
+                std::to_string(done)+"/"+std::to_string(sources.size())+" packs exported"+
+                (batch.cancelled?" (canceled)":"") : batch.error;
+            out.ok=done==sources.size() && !batch.cancelled && batch.error.empty();
+            out.batch=std::move(batch);
+            return out;
+        });
+    }
+    void BatchPanel(Rectangle box) {
+        DrawRectangleRec(box,panel);
+        Text("Batch queue",box.x+14,box.y+13,20);
+        if (Button({box.x+14,box.y+48,80,34},"Add",!job_.Busy())) OpenSources(true);
+        if (Button({box.x+102,box.y+48,80,34},"Clear",!job_.Busy())) {
+            batchSources_.clear();batchResult_.reset();batchScroll_=0;
+        }
+        Text(std::to_string(batchSources_.size())+" sources / all difficulties",box.x+14,box.y+94,16,quiet);
+        if (batchSources_.empty()) Text("Add or drop OSU/OSZ files.",box.x+14,box.y+119,16,quiet);
+        const Rectangle list{box.x+9,box.y+145,box.width-18,box.height-155};
+        if (Hover(list)) batchScroll_=std::clamp(batchScroll_-GetMouseWheelMove()*45.0f,0.0f,
+            std::max(0.0f,batchSources_.size()*56.0f-list.height));
+        Clip(list);
+        for (std::size_t i=0;i<batchSources_.size();++i) {
+            const Rectangle row{list.x,list.y+i*56-batchScroll_,list.width,53};
+            if (row.y+row.height<list.y || row.y>list.y+list.height) continue;
+            DrawRectangleRec(row,raised);
+            Text(batchSources_[i].filename().u8string(),row.x+8,row.y+5,16);
+            const BatchItem* item=batchResult_ && i<batchResult_->items.size()?&batchResult_->items[i]:nullptr;
+            if (item) Text(item->output.empty()?item->error:"Exported: "+item->output.filename().u8string(),
+                row.x+8,row.y+29,14,item->output.empty()?caution:accent);
+            else Text("Queued",row.x+8,row.y+29,14,quiet);
+        }
+        EndScissorMode();
     }
     void StartGenerate() {
         auto source=source_;
@@ -191,7 +268,11 @@ private:
 #endif
     }
     void HandlePath(FileDialog type,const fs::path& path) {
-        if (type==FileDialog::Source) { OpenPath(path); return; }
+        if (type==FileDialog::Directory) { StartBatch(path);return; }
+        if (type==FileDialog::Source) {
+            if (batchMode_) QueueBatch({path});else OpenPath(path);
+            return;
+        }
         if (type==FileDialog::Pack) {
             const auto set=generated_;
             const auto selection=Selected(exportSelection_);
@@ -231,19 +312,34 @@ private:
             return;
         }
         const bool available=!job_.Busy();
-        if (Button({margin,76,108,36},"Open",available)) OpenFileDialog(FileDialog::Source);
-        if (Button({margin+119,76,135,36},"Generate",available && source_ &&
+        if (Button({margin,76,82,36},"Open",available)) OpenSources(false);
+        if (Button({margin+90,76,82,36},"Batch",available,batchMode_)) {
+            batchMode_=!batchMode_;settings_=true;
+            if (batchMode_ && batchSources_.empty()) OpenSources(true);
+        }
+        if (batchMode_) {
+            if (Button({margin+180,76,188,36},"Batch export",available && !batchSources_.empty(),true)) {
+#ifdef _WIN32
+                const auto directory=ChooseDirectory();
+                if (!directory.empty()) StartBatch(directory);
+#else
+                pathDialog_=FileDialog::Directory;pathField_.clear();
+#endif
+            }
+        } else {
+        if (Button({margin+180,76,105,36},"Generate",available && source_ &&
             std::any_of(sourceSelection_.begin(),sourceSelection_.end(),[](bool selected){return selected;}),true))
             StartGenerate();
-        if (Button({margin+265,76,145,36},"Export pack",available && generated_ &&
+        if (Button({margin+293,76,120,36},"Export pack",available && generated_ &&
             std::any_of(exportSelection_.begin(),exportSelection_.end(),[](bool selected){return selected;})))
             OpenFileDialog(FileDialog::Pack);
+        }
         if (job_.Busy() && Button({margin+422,76,105,36},"Cancel")) {
             job_.Cancel();
             status_="Cancel requested";
         }
         if (Button({width-258,76,116,36},"Parameters",true,settings_)) { settings_=true; }
-        if (Button({width-132,76,112,36},"Preview",true,!settings_)) { settings_=false; editing_=-1; }
+        if (Button({width-132,76,112,36},"Preview",!batchMode_,!settings_)) { settings_=false; editing_=-1; }
     }
     void Sources(Rectangle box) {
         DrawRectangleRec(box,panel);
@@ -423,6 +519,10 @@ private:
     TimedRoute route_;
     std::vector<TimedRouteSpan> spans_;
     std::vector<bool> sourceSelection_,exportSelection_;
+    std::vector<fs::path> batchSources_;
+    std::optional<BatchResult> batchResult_;
+    float batchScroll_=0;
+    bool batchMode_=false;
     std::optional<FileDialog> pathDialog_;
     Music track_{};
     std::string status_="Open an osu! source to begin",editValue_,pathField_;

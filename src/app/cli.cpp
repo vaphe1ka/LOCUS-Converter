@@ -8,8 +8,30 @@ int Run(const std::vector<std::string>& args) {
     namespace fs=std::filesystem;
     if (args.size()<2 || args[1]=="--help") {
         std::cout<<"locus-convert list SOURCE.osu|SOURCE.osz\n"
-                 <<"locus-convert convert SOURCE OUTPUT.locuspack [--preset FILE.json] [--difficulty INDEX]...\n";
+                 <<"locus-convert convert SOURCE OUTPUT.locuspack [--preset FILE.json] [--difficulty INDEX]...\n"
+                 <<"locus-convert batch OUTPUT_DIRECTORY SOURCE.osu|SOURCE.osz... [--preset FILE.json]\n";
         return args.size()==2 ? 0 : 2;
+    }
+    if (args[1]=="batch") {
+        if (args.size()<4) {std::cerr<<"Batch needs an output directory and sources.\n";return 2;}
+        locus::core::TaikoOptions options;
+        std::vector<fs::path> sources;
+        std::string error;
+        for (std::size_t i=3;i<args.size();++i) {
+            if (args[i]=="--preset") {
+                if (++i==args.size()) return 2;
+                if (!LoadPreset(fs::u8path(args[i]),options,error)) {std::cerr<<error<<'\n';return 1;}
+            } else if (args[i].rfind("--",0)==0) return 2;
+            else sources.push_back(fs::u8path(args[i]));
+        }
+        const auto result=ConvertBatch(sources,fs::u8path(args[2]),options,nullptr,
+            [](const std::string& phase){std::cerr<<phase<<'\n';});
+        if (!result.error.empty()) std::cerr<<result.error<<'\n';
+        for (const auto& item:result.items) {
+            if (item.output.empty()) std::cerr<<item.source.u8string()<<": "<<item.error<<'\n';
+            else std::cout<<item.output.u8string()<<'\n';
+        }
+        return !sources.empty() && result.Succeeded()==sources.size() && !result.cancelled && result.error.empty()?0:1;
     }
     if ((args[1]!="list" && args[1]!="convert") ||
         (args[1]=="list" && args.size()!=3) ||

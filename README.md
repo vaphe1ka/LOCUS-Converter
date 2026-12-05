@@ -10,6 +10,15 @@ The save dialog suggests the song title (plus the difficulty when exporting
 one chart), with Windows-safe filename characters. You can edit the name.
 Import the resulting `.locuspack` from Song Setup in LOCUS.
 
+For many songs, select multiple OSU/OSZ files in **Open**, drop several files,
+or use **Batch** and **Add**. Set the shared parameters once, then **Batch export**
+and choose an existing output directory. Each source produces its own pack
+with all supported difficulties. The batch runs sequentially in the background,
+continues after errors and shows per-source results; Cancel keeps completed packs.
+Existing files are never replaced: duplicate names get numbered suffixes.
+The destination filesystem must support hard links for atomic no-overwrite export
+(e.g. NTFS or ext4).
+
 ## Build and run
 
 On Windows, install CMake 3.25+, Visual Studio 2022 with Desktop development
@@ -27,6 +36,7 @@ cmake --build build/core --parallel 2
 ctest --test-dir build/core --output-on-failure --no-tests=error
 ./build/core/locus-convert list path/to/source.osz
 ./build/core/locus-convert convert path/to/source.osz output.locuspack --difficulty 0
+./build/core/locus-convert batch path/to/output first.osz second.osz --preset settings.json
 ./build/core/locus-converter-bench
 ```
 

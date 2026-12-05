@@ -40,7 +40,7 @@ if(LOCUS_CONVERTER_DESKTOP)
     add_executable(locus-converter src/app/desktop.cpp src/app/file_dialog.cpp)
     target_link_libraries(locus-converter PRIVATE locus_converter raylib Threads::Threads)
     if(WIN32)
-        target_link_libraries(locus-converter PRIVATE comdlg32)
+        target_link_libraries(locus-converter PRIVATE comdlg32 ole32 uuid)
     endif()
     include(cmake/desktop_font.cmake)
     add_custom_command(TARGET locus-converter POST_BUILD

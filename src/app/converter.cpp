@@ -244,4 +244,69 @@ bool Export(const GeneratedSet& set, const Selection& selection, const fs::path&
     return ExportSongSetArchive(stage.path,files,target,error,cancel);
 }
 
+std::size_t BatchResult::Succeeded() const noexcept {
+    return static_cast<std::size_t>(std::count_if(items.begin(),items.end(),
+        [](const BatchItem& item){return !item.output.empty();}));
+}
+
+BatchResult ConvertBatch(const std::vector<fs::path>& sources,const fs::path& directory,
+    const core::TaikoOptions& options,const std::atomic<bool>* cancel,const Progress& progress) {
+    BatchResult result;
+    std::error_code ec;
+    if (sources.empty()) {result.error="Select at least one source.";return result;}
+    if (!fs::is_directory(directory,ec) || ec) {
+        result.error="Choose an existing output directory.";return result;
+    }
+    // Stage under the destination, on the same filesystem. A hard-link
+    // commit is atomic and fails rather than replacing an occupied filename.
+    // On filesystems without hard links, fail safely instead of overwriting.
+    Stage stage{directory/(".locus-batch-"+NewLocalId())};
+    if (!fs::create_directory(stage.path,ec) || ec) {
+        stage.path.clear();result.error="Cannot create batch staging directory.";return result;
+    }
+    const auto packed=stage.path/"result.locuspack";
+    for (std::size_t i=0;i<sources.size();++i) {
+        if (core::TaikoCancelled(cancel)) {result.cancelled=true;break;}
+        BatchItem item;item.source=sources[i];
+        const auto report=[&](const std::string& phase) {
+            if (progress) progress(std::to_string(i+1)+"/"+std::to_string(sources.size())+" "+
+                item.source.filename().u8string()+": "+phase);
+        };
+        try {
+            report("Reading source");
+            const auto source=Open(item.source,item.error,cancel);
+            if (source) {
+                const auto generated=Generate(*source,SelectAll(source->maps.size()),options,item.error,cancel,report);
+                if (generated) {
+                    const auto selection=SelectAll(generated->charts.size());
+                    report("Exporting pack");
+                    if (Export(*generated,selection,packed,item.error,cancel) && !core::TaikoCancelled(cancel)) {
+                        const auto base=fs::u8path(SuggestedPackFilename(*generated,selection));
+                        for (unsigned suffix=1;suffix<=100000;++suffix) {
+                            if (core::TaikoCancelled(cancel)) break;
+                            const auto name=suffix==1 ? base :
+                                fs::u8path(base.stem().u8string()+" ("+std::to_string(suffix)+").locuspack");
+                            const auto target=directory/name;
+                            ec.clear();
+                            fs::create_hard_link(packed,target,ec);
+                            if (!ec) {item.output=target;item.error.clear();break;}
+                            if (ec!=std::errc::file_exists) {
+                                item.error="Cannot publish pack without overwriting: "+ec.message();break;
+                            }
+                        }
+                        if (item.output.empty() && item.error.empty())
+                            item.error="No unused output filename available.";
+                    }
+                }
+            }
+        } catch (const std::exception& e) {item.error=e.what();}
+        ec.clear();fs::remove(packed,ec);
+        if (core::TaikoCancelled(cancel) && item.output.empty()) {
+            result.cancelled=true;break;
+        }
+        result.items.push_back(std::move(item));
+    }
+    return result;
+}
+
 } // namespace locus::converter

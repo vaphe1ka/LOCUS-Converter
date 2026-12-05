@@ -239,6 +239,23 @@ int main() {
     }
     const auto bad=temp.path/"bad.osz";
     Archive(bad,audio,false);
+    const auto batchDir=temp.path/"batch";
+    fs::create_directory(batchDir);
+    const auto existing=batchDir/fs::u8path(u8"曲.locuspack");
+    {std::ofstream out(existing);out<<"keep me";}
+    const auto batch=ConvertBatch({osz,bad,osz},batchDir,{});
+    Check(batch.items.size()==3 && batch.Succeeded()==2 && !batch.cancelled,"continue after failed source");
+    Check(batch.items[0].output!=batch.items[2].output && !batch.items[1].error.empty(),"distinct names and error");
+    {std::ifstream in(existing);std::string value;std::getline(in,value);Check(value=="keep me","existing output preserved");}
+    for (const auto& item:batch.items) if (!item.output.empty()) {
+        const auto stage=temp.path/("batch-check-"+NewLocalId());
+        fs::create_directory(stage);
+        ValidatedPackage verified;
+        Check(ExtractSongSetArchive(item.output,stage,error) && ValidateStagedPackage(stage,verified,error) &&
+              verified.difficulties.size()==2,"batch exports all difficulties");
+    }
+    Check(ConvertBatch({osz},batchDir,{},&cancel).cancelled,"batch cancellation");
+    Check(!ConvertBatch({osz},temp.path/"missing",{}).error.empty(),"invalid output folder");
     const auto incomplete=Open(bad,error);
     Check(incomplete && !Generate(*incomplete,{0},{},error),"missing audio must fail");
     const auto loose=temp.path/"map.osu";

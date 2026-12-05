@@ -35,6 +35,21 @@ std::shared_ptr<GeneratedSet> Generate(const SourceSet& source, const Selection&
 bool Export(const GeneratedSet& set, const Selection& selection,
     const std::filesystem::path& destination, std::string& error,
     const std::atomic<bool>* cancel = nullptr);
+struct BatchItem {
+    std::filesystem::path source, output;
+    std::string error;
+};
+struct BatchResult {
+    std::vector<BatchItem> items;
+    std::string error;
+    bool cancelled=false;
+    std::size_t Succeeded() const noexcept;
+};
+// Processes one source at a time; all its supported difficulties go into
+// one pack. Never overwrite an existing pack, including concurrent exports.
+BatchResult ConvertBatch(const std::vector<std::filesystem::path>& sources,
+    const std::filesystem::path& directory,const core::TaikoOptions& options,
+    const std::atomic<bool>* cancel=nullptr,const Progress& progress={});
 bool LoadPreset(const std::filesystem::path& path, core::TaikoOptions& options, std::string& error);
 bool SavePreset(const std::filesystem::path& path, const core::TaikoOptions& options, std::string& error);
 
