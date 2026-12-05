@@ -181,11 +181,14 @@ not by all pairs of phrases.
 
 Musical also searches for recurring sequences of two to eight distinct-in-context
 phrases, using the motif identities and beat-normalized gaps between phrases.
-Longer non-overlapping matches take precedence; uniform streams do not create
-themes. Compatible matching boundaries preserve the same relative orientation
+Longer non-overlapping matches are examined first; nested exact matches
+merge their equivalent boundary identities into the earliest shared reference.
+Uniform streams do not create themes. Compatible matching boundaries preserve the same relative orientation
 as the reference theme, independent of its absolute rotation or reflection.
 The orientation beam minimizes explicit ban violations, then theme breaks,
-then the remaining physical and musical cost. A theme break is not bought by
+then the remaining physical and musical cost. If the bounded beam still
+breaks linked themes, an orientation-only fallback aligns connected phrases
+as one unit, accepting the result only when no additional hard ban is violated. A theme break is not bought by
 lower local strain or better key balance. The theme comparison uses the full
 eight-direction gesture. Flow and Literal repeats bypass this multi-phrase
 orientation search.

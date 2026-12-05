@@ -472,6 +472,13 @@ void ThemeRecognition() {
     Check(FindTaikoThemeLinks({{0,0},{1,12},{0,12}})==
         std::vector<std::size_t>({none,none,none}));
     Check(FindTaikoThemeLinks({}).empty());
+    // A long theme can contain several instances of a shorter exact theme.
+    // Their internal boundary identities must share one canonical reference.
+    std::vector<TaikoPhraseSignature> nested;
+    for (int i=0;i<24;++i) nested.push_back({static_cast<std::size_t>(i%3),i%3==0?96:i%3==1?12:24});
+    const auto nestedLinks=FindTaikoThemeLinks(nested);
+    for (std::size_t i=1;i<nested.size();++i)
+        Check(nestedLinks[i]==(i%3==0?3:i%3));
 
     TaikoBeatmap map;
     map.timing={{0,500,125,4}};

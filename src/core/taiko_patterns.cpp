@@ -32,7 +32,12 @@ TaikoTransient TaikoAudio::At(std::int64_t ms) const noexcept {
 }
 
 std::vector<std::size_t> FindTaikoThemeLinks(const std::vector<TaikoPhraseSignature>& phrases) {
-    std::vector<std::size_t> links(phrases.size(),kNoTaikoThemeLink);
+    std::vector<std::size_t> links(phrases.size(),kNoTaikoThemeLink),parent(phrases.size());
+    for (std::size_t i=0;i<parent.size();++i) parent[i]=i;
+    const auto root=[&](std::size_t i) {
+        while (parent[i]!=i) {parent[i]=parent[parent[i]];i=parent[i];}
+        return i;
+    };
     // Prefer longer non-overlapping matches. Limit the window so repetitive
     // charts have bounded work per phrase instead of an all-pairs comparison.
     constexpr std::size_t maxTheme=8;
@@ -53,11 +58,18 @@ std::vector<std::size_t> FindTaikoThemeLinks(const std::vector<TaikoPhraseSignat
             if (inserted || start<it->second+length) continue;
             for (std::size_t j=1;j<length;++j) {
                 const auto reference=it->second+j;
-                if (links[reference]==kNoTaikoThemeLink) links[reference]=reference;
-                if (links[start+j]==kNoTaikoThemeLink) links[start+j]=links[reference];
+                // A long reference may contain smaller exact recurrences.
+                // Merge their boundary equivalence classes rather than
+                // leaving multiple independent self-references for one theme.
+                const auto a=root(reference),b=root(start+j);
+                parent[std::max(a,b)]=std::min(a,b);
+                links[reference]=reference;
+                links[start+j]=start+j;
             }
         }
     }
+    for (std::size_t i=0;i<links.size();++i)
+        if (links[i]!=kNoTaikoThemeLink) links[i]=root(i);
     return links;
 }
 
@@ -1047,13 +1059,16 @@ bool ResolveMotifArticulation(const TaikoBeatmap& map,const std::vector<Phrase>&
             if (rank<best) { best=rank; selected=candidate; }
             return true;
         };
-        for (const auto& candidate:candidates) if (!audition(candidate.first)) return false;
-        // A hard ban must not force different edits in exact repetitions
-        // merely because an approximate parent supplied conflicting anchors.
-        if (best.first && !selected.empty() && std::adjacent_find(selected.begin(),selected.end(),
-                [](H a,H b){return IsOppositeHeading(a,b);})!=selected.end()) {
-            const auto legal=LegalArticulation(selected,fixed);
-            if (!audition(legal)) return false;
+        const auto internalReversal=[](const Shape& shape) {
+            return std::adjacent_find(shape.begin(),shape.end(),
+                [](H a,H b){return IsOppositeHeading(a,b);})!=shape.end();
+        };
+        for (const auto& candidate:candidates) {
+            // Never trade an internal reversal in a repeated motif for a
+            // cheaper seam. Repair inherited conflicts once in its template;
+            // whole-phrase orientation can subsequently solve the seams.
+            if (!audition(internalReversal(candidate.first) ?
+                    LegalArticulation(candidate.first,fixed) : candidate.first)) return false;
         }
         // If shared proposals still have an illegal seam, try a bounded
         // repair of the shared articulation, not a different edit at each
@@ -1081,6 +1096,7 @@ bool ResolveMotifArticulation(const TaikoBeatmap& map,const std::vector<Phrase>&
                     auto variant=seed;
                     variant[j]=RotateHeading(variant[j],k);
                     if (distinctVoices && (HeadingArrowMask(variant[j])&voiceMasks[!voice[j]])) continue;
+                    if (internalReversal(variant)) continue;
                     if (!audition(variant)) return false;
                 }
             }
@@ -1321,6 +1337,87 @@ void OptimizePlan(const TaikoBeatmap& map,const std::vector<Phrase>& phrases,
         for (auto& h:phrase.skeleton) h=Transform(h,choice.variant%8);
         for (auto& h:phrase.played) h=Transform(h,choice.variant%8);
         selected=choice.parent;
+    }
+}
+
+// Last orientation-only fallback for linked themes. The normal beam ranks
+// their seams; when a bounded beam still breaks a theme, align each repeated
+// boundary to its canonical reference, then treat the connected phrases as
+// one orientation unit. Never sacrifice hard bans to achieve this.
+void PreserveThemeBlocks(const TaikoBeatmap& map,const std::vector<Phrase>& phrases,
+        TaikoStyle style,std::vector<PlannedPhrase>& plan,const std::atomic<bool>* cancelled) {
+    const auto links=PlanThemeLinks(phrases);
+    std::vector<Shape> played,skeleton;
+    played.reserve(plan.size());skeleton.reserve(plan.size());
+    for (const auto& p:plan) {played.push_back(p.played);skeleton.push_back(p.skeleton);}
+    const auto broken=[&](const std::vector<Shape>& shapes) {
+        unsigned count=0;
+        for (std::size_t i=1;i<shapes.size();++i) {
+            const auto ref=links[i];
+            if (ref==kNoTaikoThemeLink || ref==i) continue;
+            const auto a=CompatibleTransforms(shapes[ref-1],shapes[i-1],0);
+            const auto b=CompatibleTransforms(shapes[ref],shapes[i],0);
+            if (a && b && !(a&b)) ++count;
+        }
+        return count;
+    };
+    const auto baselineBroken=broken(played);
+    if (!baselineBroken) return;
+    taiko::PatternHistory baseline;
+    for (const auto& shape:played) for (auto h:shape) baseline.Add(h,phrases.front().weights);
+    const auto orient=[&](std::size_t i,int s) {
+        for (auto& h:played[i]) h=Transform(h,s);
+        for (auto& h:skeleton[i]) h=Transform(h,s);
+    };
+    std::vector<bool> connected(plan.size());
+    for (std::size_t i=1;i<plan.size();++i) {
+        if (TaikoCancelled(cancelled)) return;
+        const auto ref=links[i];
+        if (ref==kNoTaikoThemeLink) continue;
+        const auto before=ref==i ? 255u : CompatibleTransforms(played[ref-1],played[i-1],0);
+        for (int s=0;s<8;++s) {
+            if (IsOppositeHeading(played[i-1].back(),Transform(played[i].front(),s))) continue;
+            if (ref!=i && !(before&CompatibleTransforms(played[ref],played[i],s))) continue;
+            orient(i,s);connected[i]=true;break;
+        }
+    }
+    // One trace entry per connected orientation unit, not per hit. All
+    // internal relative orientations are frozen for this fallback.
+    struct Block {std::size_t begin,end;std::array<BeamTrace,beamWidth> trace{};};
+    std::vector<Block> blocks;
+    std::vector<BeamState> beam(1),choices,next;
+    beam.front().hands.weights=&phrases.front().weights;
+    choices.reserve(beamWidth*8);next.reserve(beamWidth);
+    for (std::size_t begin=0;begin<plan.size();) {
+        if (TaikoCancelled(cancelled)) return;
+        std::size_t end=begin+1;
+        while (end<plan.size() && connected[end]) ++end;
+        blocks.push_back({begin,end,{}});
+        choices.clear();
+        for (int s=0;s<8;++s) for (std::size_t parent=0;parent<beam.size();++parent) {
+            auto state=beam[parent];
+            state.parent=static_cast<std::uint8_t>(parent);
+            state.variant=static_cast<std::uint8_t>(s);
+            for (std::size_t i=begin;i<end;++i) {
+                if (TaikoCancelled(cancelled)) return;
+                for (std::size_t j=0;j<played[i].size();++j)
+                    state.cost+=NoteCost(Transform(played[i][j],s),phrases[i],j,map.notes,state.hands,style);
+            }
+            choices.push_back(state);
+        }
+        SelectBeam(choices,next,blocks.back().trace,end==plan.size()?finalBalance:prefixBalance,false);
+        beam.swap(next);begin=end;
+    }
+    if (beam.front().hands.patterns.violations>baseline.violations) return;
+    std::size_t selected=0;
+    for (std::size_t b=blocks.size();b>0;--b) {
+        const auto& block=blocks[b-1];const auto step=block.trace[selected];
+        for (auto i=block.begin;i<block.end;++i) orient(i,step.variant);
+        selected=step.parent;
+    }
+    if (broken(played)>=baselineBroken) return;
+    for (std::size_t i=0;i<plan.size();++i) {
+        plan[i].played=std::move(played[i]);plan[i].skeleton=std::move(skeleton[i]);
     }
 }
 
@@ -1630,6 +1727,8 @@ bool GenerateTaikoPatterns(const TaikoBeatmap& map,const TaikoOptions& options,
         // The first pass may have consumed an alternative family by move;
         // never reuse that storage after shared articulation has settled.
         if (invalid || brokenTheme) OptimizePlan(map,phrases,options.style,plan,cancelled,false);
+        if (!TaikoCancelled(cancelled) && options.style==TaikoStyle::Musical && options.weights.Value(W::Motifs)>0.)
+            PreserveThemeBlocks(map,phrases,options.style,plan,cancelled);
     }
     if (TaikoCancelled(cancelled) || !EnforcePatternBans(map,phrases,options.style,plan,cancelled)) return false;
     if (TaikoCancelled(cancelled)) return false;
