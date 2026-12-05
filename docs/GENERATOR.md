@@ -168,7 +168,12 @@ variation anchors and multi-phrase theme constraints. Explicit occurrence bans
 take precedence over motif identity; the constrained
 fallback can alter individual notes rather than violate a prohibition.
 Shared articulation first tries a bounded common seam repair across all
-occurrences, keeping chord positions and inherited notes fixed. Transform
+occurrences, keeping chord positions and inherited notes fixed where possible.
+If approximate inherited anchors make an internal reversal unavoidable,
+a four-state search repairs the common motif with minimum anchor changes
+before considering edits to individual repetitions. A reference theme with
+an illegal internal seam is reoriented once before its relative orientation
+is propagated to repeated themes. Transform
 mode retries whole-phrase orientation (without replacing skeleton families)
 before resorting to individual edits;
 the final constrained beam prioritizes fewer changes to the chosen route. This index is bounded by phrase length (24 hits),

@@ -846,6 +846,39 @@ int InverseSymmetry(int symmetry) {
     return symmetry>=4 ? symmetry : (4-symmetry)%4;
 }
 
+// Inherited approximate motifs can join previously non-adjacent anchors.
+// Repair such an internal reversal once in the canonical shape, preserving
+// chord positions and minimizing changes to inherited anchors first. Exact
+// repetitions then receive this same legal shape in every orientation.
+Shape LegalArticulation(const Shape& seed,const std::vector<bool>& fixed) {
+    using Cost=std::pair<unsigned,unsigned>;
+    constexpr unsigned inf=1000000;
+    std::array<Cost,4> cost{};
+    std::vector<std::array<unsigned,4>> trace(seed.size());
+    const auto at=[&](std::size_t j,unsigned k){return RotateHeading(seed[j],2*k);};
+    for (std::size_t j=0;j<seed.size();++j) {
+        std::array<Cost,4> next;
+        next.fill({inf,inf});
+        for (unsigned k=0;k<4;++k) {
+            const Cost own{unsigned(k && fixed[j]),unsigned(k!=0)};
+            if (!j) {next[k]=own;continue;}
+            for (unsigned parent=0;parent<4;++parent) {
+                if (IsOppositeHeading(at(j-1,parent),at(j,k))) continue;
+                const Cost rank{cost[parent].first+own.first,cost[parent].second+own.second};
+                if (rank<next[k]) {next[k]=rank;trace[j][k]=parent;}
+            }
+        }
+        cost=next;
+    }
+    auto k=static_cast<unsigned>(std::min_element(cost.begin(),cost.end())-cost.begin());
+    Shape result(seed.size());
+    for (std::size_t j=seed.size();j>0;--j) {
+        result[j-1]=at(j-1,k);
+        if (j>1) k=trace[j-1][k];
+    }
+    return result;
+}
+
 struct MotifOccurrence {
     std::size_t index;
     int symmetry;
@@ -1015,6 +1048,13 @@ bool ResolveMotifArticulation(const TaikoBeatmap& map,const std::vector<Phrase>&
             return true;
         };
         for (const auto& candidate:candidates) if (!audition(candidate.first)) return false;
+        // A hard ban must not force different edits in exact repetitions
+        // merely because an approximate parent supplied conflicting anchors.
+        if (best.first && !selected.empty() && std::adjacent_find(selected.begin(),selected.end(),
+                [](H a,H b){return IsOppositeHeading(a,b);})!=selected.end()) {
+            const auto legal=LegalArticulation(selected,fixed);
+            if (!audition(legal)) return false;
+        }
         // If shared proposals still have an illegal seam, try a bounded
         // repair of the shared articulation, not a different edit at each
         // occurrence. Keep chord positions and inherited notes fixed.
@@ -1080,8 +1120,7 @@ unsigned CompatibleTransforms(const Shape& reference,const Shape& candidate,int 
     return compatible;
 }
 
-std::vector<ThemeTransition> ThemeTransitions(const std::vector<Phrase>& phrases,
-                                              const std::vector<PlannedPhrase>& plan) {
+std::vector<std::size_t> PlanThemeLinks(const std::vector<Phrase>& phrases) {
     std::map<std::vector<int>,std::size_t> ids;
     std::vector<TaikoPhraseSignature> signatures;
     signatures.reserve(phrases.size());
@@ -1089,7 +1128,12 @@ std::vector<ThemeTransition> ThemeTransitions(const std::vector<Phrase>& phrases
         const auto it=ids.emplace(phrase.tokens,ids.size()).first;
         signatures.push_back({it->second,phrase.entryGap});
     }
-    const auto links=FindTaikoThemeLinks(signatures);
+    return FindTaikoThemeLinks(signatures);
+}
+
+std::vector<ThemeTransition> ThemeTransitions(const std::vector<Phrase>& phrases,
+                                              const std::vector<PlannedPhrase>& plan) {
+    const auto links=PlanThemeLinks(phrases);
     std::vector<ThemeTransition> transitions(phrases.size());
     for (std::size_t i=1;i<phrases.size();++i) {
         const auto ref=links[i];
@@ -1113,6 +1157,42 @@ std::vector<ThemeTransition> ThemeTransitions(const std::vector<Phrase>& phrases
             }
     }
     return transitions;
+}
+
+// The reference relative orientation is part of every later theme link.
+// If reconciliation introduced a reversal in the reference itself, blindly
+// preserving that relationship makes every occurrence impossible. Choose a
+// legal reference seam once using the existing note objective, then let
+// the orientation beam preserve that new relationship in all occurrences.
+void NormalizeThemeReferences(const TaikoBeatmap& map,const std::vector<Phrase>& phrases,
+        TaikoStyle style,std::vector<PlannedPhrase>& plan,const std::atomic<bool>* cancelled) {
+    const auto links=PlanThemeLinks(phrases);
+    bool needsRepair=false;
+    for (std::size_t i=1;i<plan.size();++i)
+        needsRepair|=links[i]==i && IsOppositeHeading(plan[i-1].played.back(),plan[i].played.front());
+    if (!needsRepair) return;
+    Hands entering;
+    entering.weights=&phrases.front().weights;
+    for (std::size_t i=0;i<plan.size();++i) {
+        if (TaikoCancelled(cancelled)) return;
+        auto& current=plan[i];
+        if (i && links[i]==i && IsOppositeHeading(plan[i-1].played.back(),current.played.front())) {
+            int selected=0;
+            SearchRank best{std::numeric_limits<unsigned>::max(),std::numeric_limits<double>::infinity()};
+            for (int s=0;s<8;++s) {
+                if (IsOppositeHeading(plan[i-1].played.back(),Transform(current.played.front(),s))) continue;
+                auto shape=current.played;
+                for (auto& h:shape) h=Transform(h,s);
+                auto hands=entering;
+                const auto cost=EvaluatePlayed(shape,phrases[i],map.notes,hands,style);
+                const auto rank=Rank(hands,cost+.42*hands.Imbalance());
+                if (rank<best) {best=rank;selected=s;}
+            }
+            for (auto& h:current.played) h=Transform(h,selected);
+            for (auto& h:current.skeleton) h=Transform(h,selected);
+        }
+        EvaluatePlayed(current.played,phrases[i],map.notes,entering,style);
+    }
 }
 
 // Search a bounded lattice of phrase candidates across the entire chart.
@@ -1171,9 +1251,10 @@ void OptimizePlan(const TaikoBeatmap& map,const std::vector<Phrase>& phrases,
     if (plan.size()<2) return;
     constexpr double changeCost=1.25;
     // Zero motif preference explicitly opts out of cross-phrase theme links.
-    const auto themes=style==TaikoStyle::Musical && phrases.front().weights.Value(W::Motifs)>0. ?
-        ThemeTransitions(phrases,plan) :
-        std::vector<ThemeTransition>{};
+    const bool preserveThemes=style==TaikoStyle::Musical && phrases.front().weights.Value(W::Motifs)>0.;
+    if (preserveThemes) NormalizeThemeReferences(map,phrases,style,plan,cancelled);
+    if (TaikoCancelled(cancelled)) return;
+    const auto themes=preserveThemes ? ThemeTransitions(phrases,plan) : std::vector<ThemeTransition>{};
     std::vector<BeamState> beam(1), candidates, next;
     candidates.reserve(beamWidth*8*familyWidth);
     next.reserve(beamWidth);
@@ -1539,9 +1620,16 @@ bool GenerateTaikoPatterns(const TaikoBeatmap& map,const TaikoOptions& options,
             invalid|=(history.Events(h)&options.weights.ForbiddenEvents())!=0;
             history.Push(h);
         }
+        bool brokenTheme=false;
+        if (options.style==TaikoStyle::Musical && options.weights.Value(W::Motifs)>0.) {
+            const auto themes=ThemeTransitions(phrases,plan);
+            brokenTheme=std::any_of(themes.begin(),themes.end(),[](const auto& theme) {
+                return theme.active && theme.mismatch[0][0];
+            });
+        }
         // The first pass may have consumed an alternative family by move;
         // never reuse that storage after shared articulation has settled.
-        if (invalid) OptimizePlan(map,phrases,options.style,plan,cancelled,false);
+        if (invalid || brokenTheme) OptimizePlan(map,phrases,options.style,plan,cancelled,false);
     }
     if (TaikoCancelled(cancelled) || !EnforcePatternBans(map,phrases,options.style,plan,cancelled)) return false;
     if (TaikoCancelled(cancelled)) return false;

@@ -487,6 +487,13 @@ void ThemeRecognition() {
     const std::vector<H> first(converted.begin(),converted.begin()+themeSize);
     for (std::size_t start=themeSize;start<converted.size();start+=themeSize) {
         const std::vector<H> current(converted.begin()+start,converted.begin()+start+themeSize);
+        if (!EquivalentGesture(first,current)) {
+            std::cerr<<"theme mismatch at "<<start<<"\nfirst: ";
+            for (auto h:first) std::cerr<<static_cast<int>(h)<<' ';
+            std::cerr<<"\ncurrent: ";
+            for (auto h:current) std::cerr<<static_cast<int>(h)<<' ';
+            std::cerr<<'\n';
+        }
         Check(EquivalentGesture(first,current));
     }
     for (std::size_t i=0;i<converted.size();++i)
