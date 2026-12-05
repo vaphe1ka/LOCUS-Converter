@@ -54,6 +54,7 @@ constexpr bool TaikoControlsComplete() {
 static_assert(TaikoControlsComplete());
 inline bool HasTaikoControl(core::TaikoStyle style,int index) {
     return index>=0 && index<core::TaikoWeights::count && style!=core::TaikoStyle::Classic &&
+        !core::TaikoWeights::LegacyReversalWeight(kTaikoControls[index].key) &&
         (style==core::TaikoStyle::Musical || !kTaikoControls[index].musicalOnly);
 }
 

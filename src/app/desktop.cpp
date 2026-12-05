@@ -304,7 +304,7 @@ private:
         if (Button({x+229,y+45,106,34},"Reset",enabled)) { options_={}; editing_=-1; }
         const Rectangle area{x,box.y+108,box.width-30,box.height-119};
         if (options_.style==TaikoStyle::Classic) {
-            Text("Classic uses the original eight-direction cycle.",area.x,area.y,17,quiet);
+            Text("Classic cycle - 180-degree reversals forbidden.",area.x,area.y,17,quiet);
             return;
         }
         int count=0;

@@ -35,7 +35,9 @@ inline double ReadingTransition(unsigned previous,unsigned current,double gap,
     const double urgency=.125/(gap+.025);
     const bool diagonal=input_strain::Bits(current)==2;
     if (previous==current) return urgency*w.Value(diagonal ? TaikoWeight::DiagonalJacks : TaikoWeight::Jacks);
-    if (opposite==current) return urgency*w.Value(diagonal ? TaikoWeight::DiagonalReversals : TaikoWeight::Reversals);
+    // Illegal candidates are ranked by the hard reversal constraint, not
+    // by a tunable reading surcharge. Legal reading costs stay unchanged.
+    if (opposite==current) return 0.;
     // Other turns have a smaller perceptual cost; changing chord state
     // or sharing a key can still matter to the input model independently.
     return urgency*((diagonal || input_strain::Bits(previous)==2) ? .35 : .12);
@@ -160,7 +162,7 @@ struct ReadingState {
                 const Point far=Sub(near,Vector(headings[j],length));
                 elapsed+=length;
                 // The immediate incoming segment is handled by transition
-                // (including reversal). Avoid counting its joint twice.
+                // (reversals are forbidden). Avoid counting its joint twice.
                 if (j) {
                     const double scale=.045+.15*std::min(duration,length);
                     const auto proximity=[scale](double squared) {

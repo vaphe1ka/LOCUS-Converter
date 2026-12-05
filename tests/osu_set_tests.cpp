@@ -220,6 +220,7 @@ int main() {
     Check(!set->artwork.empty() && set->audio==audio,"assets preserved");
     for (const auto& chart:set->charts) {
         Check(ValidHeading(chart.route.turns[0].direction),"valid converted first hit");
+        Check(!FirstReversal(chart.route),"no direct reversals in generated set");
         Check(chart.route.turns.size()==4 && chart.route.turns.back().timeMs==2200,"timestamps");
     }
     const auto bad=temp.path/"bad.osz";

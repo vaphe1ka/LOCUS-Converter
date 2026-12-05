@@ -9,6 +9,8 @@
 #include <charconv>
 #include <cmath>
 #include <locale>
+#include <limits>
+#include <utility>
 #include <sstream>
 
 namespace locus::core {
@@ -195,16 +197,29 @@ bool ConvertOsuTaiko(const TaikoBeatmap& source, const TaikoOptions& options,
             error="Invalid inferred taiko grid."; return false;
         }
     }
+    // The initial direction is free authoring context, not a source hit.
+    // Preserve the usual initial heading unless the first note reverses it.
+    const auto finish=[&]() {
+        if (TaikoCancelled(cancelled)) {error="Import cancelled.";return false;}
+        if (!chart.route.turns.empty() && IsOppositeHeading(chart.route.initialHeading,chart.route.turns.front().direction))
+            chart.route.initialHeading=RotateHeading(chart.route.initialHeading,2);
+        if (FirstReversal(chart.route)) {error="Generated route contains a forbidden 180-degree reversal.";return false;}
+        result=std::move(chart);
+        error.clear();
+        return true;
+    };
     if (options.style!=TaikoStyle::Classic) {
         if (!GenerateTaikoPatterns(source,options,audio,chart.route,cancelled)) {
             error=TaikoCancelled(cancelled) ? "Import cancelled." :
                 "No route found satisfying the requested pattern bans. Relax the distribution settings.";
             return false;
         }
-        result=std::move(chart);
-        error.clear();
-        return true;
+        return finish();
     }
+    // Classic retains its grid/cycle. Group consecutive identical virtual
+    // slots before choosing headings, so off-grid hits keep their group.
+    struct Group { std::size_t begin,count; Heading preferred; std::array<unsigned,4> parent{}; };
+    std::vector<Group> groups;
     for (const auto& hit:source.notes) {
         if (TaikoCancelled(cancelled)) { error="Import cancelled."; return false; }
         const auto ms=hit.timeMs;
@@ -219,10 +234,39 @@ bool ConvertOsuTaiko(const TaikoBeatmap& source, const TaikoOptions& options,
         if (std::abs(phase-rounded)*step<=std::min(1.1,step/8)) phase=rounded;
         const auto slot=static_cast<int>(std::fmod(std::floor(phase),8.0));
         const auto heading=headings[static_cast<std::size_t>((slot+8)%8)];
+        if (!groups.empty() && groups.back().preferred==heading) ++groups.back().count;
+        else groups.push_back({chart.route.turns.size(),1,heading,{}});
         chart.route.turns.push_back({TempoTickAtMs(chart.route,0,ms),heading,ms});
     }
-    result=std::move(chart);
-    error.clear();
-    return true;
+    // Four rotations preserve cardinal/diagonal identity. Dynamic programming
+    // minimizes the number of changed hits, then the angular displacement,
+    // without changing times, dropping hits or splitting virtual-slot runs.
+    using Cost=std::pair<std::size_t,std::size_t>;
+    constexpr auto inf=std::numeric_limits<std::size_t>::max()/4;
+    std::array<Cost,4> costs{};
+    const auto at=[](const Group& group,unsigned k){return RotateHeading(group.preferred,2*k);};
+    for (std::size_t i=0;i<groups.size();++i) {
+        if (TaikoCancelled(cancelled)) {error="Import cancelled.";return false;}
+        auto& group=groups[i];
+        std::array<Cost,4> next;
+        next.fill({inf,inf});
+        for (unsigned k=0;k<4;++k) {
+            const Cost own{k?group.count:0,group.count*std::min(k,4-k)};
+            if (!i) {next[k]=own;continue;}
+            for (unsigned parent=0;parent<4;++parent) {
+                if (IsOppositeHeading(at(groups[i-1],parent),at(group,k))) continue;
+                const Cost candidate{costs[parent].first+own.first,costs[parent].second+own.second};
+                if (candidate<next[k]) {next[k]=candidate;group.parent[k]=parent;}
+            }
+        }
+        costs=next;
+    }
+    auto k=static_cast<unsigned>(std::min_element(costs.begin(),costs.end())-costs.begin());
+    for (std::size_t i=groups.size();i>0;--i) {
+        const auto& group=groups[i-1];
+        for (std::size_t j=0;j<group.count;++j) chart.route.turns[group.begin+j].direction=at(group,k);
+        k=group.parent[k];
+    }
+    return finish();
 }
 } // namespace locus::core

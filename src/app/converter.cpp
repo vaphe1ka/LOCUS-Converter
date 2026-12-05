@@ -182,6 +182,9 @@ bool Export(const GeneratedSet& set, const Selection& selection, const fs::path&
             std::string& error,const std::atomic<bool>* cancel) {
     if (!CheckCancel(cancel,error) || !HasSelection(selection,set.charts.size(),error)) return false;
     if (OsuSource::Extension(destination)!=".locuspack") return Fail(error,"Use a .locuspack destination.");
+    for (const auto i:selection)
+        if (core::FirstReversal(set.charts[i].route))
+            return Fail(error,"Cannot export a chart with a 180-degree reversal. Regenerate it first.");
     std::error_code ec;
     const auto target=fs::absolute(destination,ec);
     if (ec) return Fail(error,"Cannot resolve export destination.");

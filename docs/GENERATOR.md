@@ -12,8 +12,7 @@ Each slider covers zero to twice its own default (capped at 10), in
 0.01 increments. Click a numeric field, enter the value and press Enter. Fields
 accept finite values from 0 to 10, including values above the slider and finer
 fractional precision. Single-coefficient terms show their actual value (e.g.
-cardinal jack 2.00, diagonal jack 2.80, cardinal reversal 1.40, diagonal reversal
-2.60, overall comfort 1.20); composite terms use a relative multiplier (default
+cardinal jack 2.00, diagonal jack 2.80, overall comfort 1.20); composite terms use a relative multiplier (default
 1.00). Gesture weights express preferences. A gesture can still win when it fits the rhythm especially
 well. Zero diagonal accents removes chord salience; with normal diagonal frequency this gives a single-key chart. Zero mid-phrase gesture
 changes keeps each phrase on one gesture. Flow shows the controls it uses.
@@ -24,14 +23,17 @@ Classic uses its fixed cycle and grouping pulse.
 | Gesture preferences | Streams, pendulums, echoes and doublets, anchors, contours, gradual turns, two drum voices |
 | Accent sources | Diagonals, strong taiko hits, audio attacks, metrical accents, audio texture |
 | Hand comfort | Overall comfort, fast finger reuse, chord coordination, recovery, hand alternation, four-key balance |
-| Route readability | Cardinal and diagonal jacks, cardinal and diagonal reversals, crossings and overlaps |
+| Route readability | Cardinal and diagonal jacks, crossings and overlaps |
 | Phrase structure | Motif resemblance, mid-phrase gesture changes |
-| Pattern distribution | Diagonals, jacks, reversals, trills, anchors, four-key streams |
+| Pattern distribution | Diagonals, jacks, trills, anchors, four-key streams |
 
 Distribution weights are independent of musical preferences and comfort.
 1.00 is neutral, positive values below it discourage the event and larger
 values reward it logarithmically, without enforcing percentage quotas.
-Zero forbids the event. Classification uses actual consecutive headings,
+Zero forbids the event. Direct 180-degree reversals (cardinal and diagonal)
+are always forbidden, independent of style or preset. Three obsolete reversal
+weight slots remain reserved in v1 presets; old values are ignored and the
+controls are hidden. Classification uses actual consecutive headings,
 including phrase boundaries: same direction (jack), opposite direction
 (reversal), ABAB (trill), ABAC or BACA with distinct answers (anchor),
 four distinct cardinal directions (stream), and each diagonal. Categories
@@ -46,8 +48,8 @@ Reference times, exponents and objective weights define continuous response
 curves, not required rates. Discrete choices remain for source snap/meter,
 timbre/voice identification, evidence for repeated motifs and search budgets;
 these are musical classification or bounded work, not a physical difficulty
-cutoff. Explicit user bans are the only pattern occurrence constraints in
-Musical/Flow.
+cutoff. The mandatory no-reversal rule and explicit user bans are the only pattern
+occurrence constraints in Musical/Flow.
 
 **Reset to defaults** restores Musical, automatic grouping, rotation and reflection,
 and every coefficient to its individual default. Tab or Shift+Tab selects controls. The left and right
@@ -63,9 +65,11 @@ the taps of an isolated doublet costs extra.
   informs its first layout. An isolated double can stay on one key. Finger
   retrigger, chord coordination and hand workload have continuous costs;
   input impulses share physical-strain primitives with the difficulty calculator (`core/input_strain_primitives.h`); this conversion objective is not the final V7 rating. Reading combines
-  invisible turns (same heading), reversals, diagonal transitions, and
-  local geometric clutter. For cardinal notes an invisible turn costs more
-  than a reversal at equal timing; diagonal weights are unchanged.
+  invisible turns (same heading), diagonal transitions, and local geometric
+  clutter. Reversals are a lexicographic hard constraint, not a soft cost.
+  Stream/echo cycles follow adjacent cardinal headings; pendulums alternate
+  adjacent directions, anchors use adjacent answers, and two-voice gestures
+  search legal articulations within the disjoint voice key pairs.
   Corner contacts are less costly than extended
   overlapping segments; the contribution of older segments fades smoothly.
   The geometry term is bounded, and actual repeated heading/rhythm cycles
@@ -118,7 +122,10 @@ the taps of an isolated doublet costs extra.
 - **Flow** uses the same motif analysis, favours alternating streams and
   uses only source strong-hit evidence for optional diagonals. It needs no audio analysis.
 - **Classic** uses the original cycle NE, W, SE, N, SW, E, NW, S. Off-grid hits
-  inherit the preceding virtual slot.
+  inherit the preceding virtual slot. When skipped slots would create a
+  reversal, a four-state dynamic program chooses the minimum number of
+  changed hits, then minimum angular displacement, preserving chord/single
+  identity and the complete group of consecutive identical virtual slots.
 
 **Auto grid** in Musical and Flow estimates the pulse separately for each
 source measure (or tempo section boundary). The shortest repeated binary
@@ -159,7 +166,11 @@ Exact rhythmic/voice repetitions preserve articulation even at neutral or zero
 motif preference. Setting motif preference to zero opts out of inherited
 variation anchors and multi-phrase theme constraints. Explicit occurrence bans
 take precedence over motif identity; the constrained
-fallback can alter individual notes rather than violate a user prohibition. This index is bounded by phrase length (24 hits),
+fallback can alter individual notes rather than violate a prohibition.
+Shared articulation first tries a bounded common seam repair across all
+occurrences, keeping chord positions and inherited notes fixed. Transform
+mode retries whole-phrase orientation before resorting to individual edits;
+the final constrained beam prioritizes fewer changes to the chosen route. This index is bounded by phrase length (24 hits),
 not by all pairs of phrases.
 
 Musical also searches for recurring sequences of two to eight distinct-in-context
@@ -209,7 +220,9 @@ with the matching canonical extension, even when the osu! filename is wrong.
 Native packages continue to require matching signatures and extensions.
 
 All styles keep one note per source object at its exact start time, including
-rolls and spinners. Duplicate timestamps are rejected. The output is a normal
+rolls and spinners. Duplicate timestamps are rejected. The initial heading is adjusted only
+if it would reverse into the first hit. A final SDK route check guards all
+styles and pack export. The output is a normal
 editable LOCUS difficulty with a new identity. Preview the route in the converter or play the exported pack in LOCUS.
 
 The OSZ converter can export a new Song Set with every selected native taiko

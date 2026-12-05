@@ -20,7 +20,13 @@ public:
     static constexpr int firstRate=static_cast<int>(TaikoWeight::RateDiagonals);
     static constexpr int rateCount=count-firstRate;
     bool HasDistribution() const noexcept { return activeRates_!=0; }
-    unsigned ForbiddenEvents() const noexcept { return forbiddenRates_; }
+    // The reversal slot remains in v1 presets, but is no longer configurable.
+    static constexpr unsigned reversalEvent=1u<<(static_cast<int>(TaikoWeight::RateReversals)-firstRate);
+    unsigned ForbiddenEvents() const noexcept { return forbiddenRates_|reversalEvent; }
+    static constexpr bool LegacyReversalWeight(TaikoWeight key) noexcept {
+        return key==TaikoWeight::Reversals || key==TaikoWeight::DiagonalReversals ||
+            key==TaikoWeight::RateReversals;
+    }
     double EventCost(int event) const noexcept { return eventCosts_[event]; }
     // One coefficient range for the generator, manual input and sliders.
     static constexpr double maxValue=10.;
@@ -35,7 +41,8 @@ public:
             case TaikoWeight::Reversals: return 1.4;
             case TaikoWeight::Overlap: return 2.;
             case TaikoWeight::DiagonalJacks: return 2.8;
-            case TaikoWeight::DiagonalReversals: return 2.6;
+            case TaikoWeight::DiagonalReversals: return 2.6; // reserved preset slot
+            case TaikoWeight::RateReversals: return 0.;
             default: return 1.;
         }
     }
@@ -45,9 +52,11 @@ public:
     double Value(TaikoWeight key) const noexcept { return values_[static_cast<std::size_t>(key)]; }
     // Existing composite terms use a relative multiplier. Single-coefficient
     // controls expose the actual coefficient above, preserving default output.
-    double operator[](TaikoWeight key) const noexcept { return Value(key)/Default(key); }
+    double operator[](TaikoWeight key) const noexcept {
+        return Default(key)>0. ? Value(key)/Default(key) : 0.;
+    }
     void Set(TaikoWeight key,double value) noexcept {
-        if (!std::isfinite(value)) return;
+        if (!std::isfinite(value) || LegacyReversalWeight(key)) return;
         const auto index=static_cast<int>(key);
         value=std::clamp(value,0.,maxValue);
         values_[index]=value;

@@ -329,13 +329,52 @@ double MusicalFit(Gesture g,const Phrase& p,TaikoStyle style) {
     return BaseMusicalFit(g,p,style)+3.*(preference-1.);
 }
 
+// Keep disjoint adjacent key pairs for the two source voices. Find the
+// closest legal articulation to their original alternating strokes, also
+// allowing the phrase to repeat literally without a reversal at the seam.
+Shape ComposeTwoVoices(const Phrase& phrase) {
+    constexpr H pairs[2][2]={{H::Left,H::Up},{H::Right,H::Down}};
+    const auto n=phrase.voice.size();
+    std::array<unsigned,2> strokes{};
+    std::vector<unsigned> preferred(n);
+    for (std::size_t j=0;j<n;++j) preferred[j]=strokes[phrase.voice[j]]++%2;
+    const auto heading=[&](std::size_t j,unsigned k){return pairs[phrase.voice[j]][k];};
+    constexpr int inf=1000000;
+    int best=inf;
+    Shape result;
+    for (unsigned first=0;first<2;++first) {
+        std::array<int,2> cost{{inf,inf}};
+        cost[first]=first!=preferred[0];
+        std::vector<std::array<unsigned,2>> trace(n);
+        for (std::size_t j=1;j<n;++j) {
+            std::array<int,2> next{{inf,inf}};
+            for (unsigned k=0;k<2;++k) for (unsigned parent=0;parent<2;++parent) {
+                if (IsOppositeHeading(heading(j-1,parent),heading(j,k))) continue;
+                const int value=cost[parent]+int(k!=preferred[j]);
+                if (value<next[k]) { next[k]=value;trace[j][k]=parent; }
+            }
+            cost=next;
+        }
+        for (unsigned last=0;last<2;++last) {
+            if (IsOppositeHeading(heading(n-1,last),heading(0,first)) || cost[last]>=best) continue;
+            best=cost[last];result.resize(n);
+            auto k=last;
+            for (std::size_t j=n;j>0;--j) {
+                result[j-1]=heading(j-1,k);
+                if (j>1) k=trace[j-1][k];
+            }
+        }
+    }
+    return result;
+}
+
 Shape Compose(Gesture gesture,const Phrase& phrase) {
-    constexpr H stream[]={H::Left,H::Up,H::Down,H::Right};
-    constexpr H answers[]={H::Right,H::Up,H::Down};
+    if (gesture==Gesture::TwoVoices) return ComposeTwoVoices(phrase);
+    constexpr H stream[]={H::Left,H::Up,H::Right,H::Down};
+    constexpr H answers[]={H::Up,H::Down};
     constexpr H drift[]={H::Left,H::Up,H::Right,H::Up};
     Shape shape;
     int run=0, voice=0, turn=0;
-    std::array<unsigned,2> strokes{};
     for (std::size_t j=0;j<phrase.tokens.size();++j) {
         const bool change=j && phrase.voice[j]!=phrase.voice[j-1];
         if (j && !phrase.echoSecond[j]) {
@@ -345,20 +384,16 @@ Shape Compose(Gesture gesture,const Phrase& phrase) {
         }
         H h=H::Left;
         switch (gesture) {
-            case Gesture::TwoVoices: {
-                // Each drum voice travels between two neighbouring headings.
-                // Both voices can alternate fingers, including in colour runs.
-                constexpr H pairs[2][2]={{H::Left,H::Up},{H::Right,H::Down}};
-                const auto v=static_cast<unsigned>(phrase.voice[j]);
-                h=pairs[v][strokes[v]++%2];
-                break;
-            }
+            case Gesture::TwoVoices: break; // handled by the paired-key search above
             case Gesture::Stream: h=stream[j%4]; break;
             case Gesture::Drift: h=drift[j%4]; break;
-            case Gesture::Pendulum: h=phrase.voice[j] ? H::Right : H::Left; break;
+            case Gesture::Pendulum: h=phrase.voice[j] ? H::Up : H::Left; break;
             case Gesture::Echo: h=stream[run%4]; break;
             case Gesture::Anchor:
-                h=phrase.voice[j]==phrase.anchorRim ? H::Left : answers[voice++%3];
+                h=phrase.voice[j]==phrase.anchorRim ? H::Left : answers[voice++%2];
+                // The two answers are opposite to each other, not to the
+                // anchor. Keep a consecutive answer on a legal direction.
+                if (!shape.empty() && IsOppositeHeading(shape.back(),h)) h=shape.back();
                 break;
             case Gesture::Contour:
                 if (j) turn+=change || phrase.tokens[j]/8>phrase.tokens[j-1]/8 ? 1 : -1;
@@ -473,7 +508,7 @@ double NoteCost(H h,const Phrase& phrase,std::size_t j,
     else if (style==TaikoStyle::Musical)
         cost+=taiko::InferredAccentPenalty(inferredExcess,
             phrase.weights[W::Recovery]*recovered);
-    if (phrase.weights.HasDistribution()) cost+=hands.patterns.Add(h,phrase.weights);
+    cost+=hands.patterns.Add(h,phrase.weights);
     return cost;
 }
 
@@ -935,7 +970,7 @@ bool ResolveMotifArticulation(const TaikoBeatmap& map,const std::vector<Phrase>&
         Shape selected;
         std::pair<std::uint64_t,double> best{std::numeric_limits<std::uint64_t>::max(),
             std::numeric_limits<double>::infinity()};
-        for (const auto& candidate:candidates) {
+        const auto audition=[&](const Shape& candidate) {
             std::uint64_t violations=0;
             double cost=0;
             Hands hands;
@@ -949,12 +984,12 @@ bool ResolveMotifArticulation(const TaikoBeatmap& map,const std::vector<Phrase>&
                     hands=occurrence.entering;
                 const auto before=hands.patterns.violations;
                 const auto& phrase=phrases[occurrence.index];
-                for (std::size_t j=0;j<candidate.first.size();++j) {
-                    cost+=NoteCost(Transform(candidate.first[j],occurrence.symmetry),
+                for (std::size_t j=0;j<candidate.size();++j) {
+                    cost+=NoteCost(Transform(candidate[j],occurrence.symmetry),
                         phrase,j,map.notes,hands,style);
                     // Shared evidence competes with the full performed
                     // physical cost, not a local per-occurrence override.
-                    if (!IsDiagonal(candidate.first[j])) cost+=sharedAccent[j];
+                    if (!IsDiagonal(candidate[j])) cost+=sharedAccent[j];
                 }
                 const bool continues=k+1<group.occurrences.size() &&
                     group.occurrences[k+1].index==occurrence.index+1;
@@ -969,7 +1004,32 @@ bool ResolveMotifArticulation(const TaikoBeatmap& map,const std::vector<Phrase>&
                 violations+=hands.patterns.violations-before;
             }
             const auto rank=std::make_pair(violations,cost);
-            if (rank<best) { best=rank; selected=candidate.first; }
+            if (rank<best) { best=rank; selected=candidate; }
+            return true;
+        };
+        for (const auto& candidate:candidates) if (!audition(candidate.first)) return false;
+        // If shared proposals still have an illegal seam, try a bounded
+        // repair of the shared articulation, not a different edit at each
+        // occurrence. Keep chord positions and inherited notes fixed.
+        // Two passes cover both ends and the first offending inner edge.
+        for (int pass=0;pass<2 && best.first && !selected.empty();++pass) {
+            const Shape seed=selected;
+            const auto prior=best;
+            std::vector<std::size_t> positions{0,seed.size()-1};
+            for (std::size_t j=1;j<seed.size();++j) if (IsOppositeHeading(seed[j-1],seed[j])) {
+                positions.push_back(j-1);positions.push_back(j);break;
+            }
+            std::sort(positions.begin(),positions.end());
+            positions.erase(std::unique(positions.begin(),positions.end()),positions.end());
+            for (const auto j:positions) {
+                if (fixed[j]) continue;
+                for (int k:{2,-2,4}) {
+                    auto variant=seed;
+                    variant[j]=RotateHeading(variant[j],k);
+                    if (!audition(variant)) return false;
+                }
+            }
+            if (best>=prior) break;
         }
         motif.original=std::move(base);
         motif.articulation=std::move(selected);
@@ -1049,6 +1109,7 @@ struct BeamState {
     double cost=0;
     std::uint8_t parent=0, variant=0;
     unsigned themeBreaks=0;
+    unsigned changedNotes=0; // only the final constrained fallback uses this
 };
 struct BeamTrace {
     std::uint8_t parent=0, variant=0;
@@ -1058,7 +1119,7 @@ auto BeamRank(const BeamState& state,double balanceWeight) {
     // Explicit user bans first, recognizable musical themes second, then
     // physical comfort and balance. A cheap local transition cannot buy a
     // broken recurring theme. Other searches leave themeBreaks at zero.
-    return std::make_tuple(state.hands.patterns.violations,state.themeBreaks,
+    return std::make_tuple(state.hands.patterns.violations,state.themeBreaks,state.changedNotes,
         state.cost+balanceWeight*state.hands.Imbalance());
 }
 
@@ -1263,7 +1324,7 @@ bool EnforcePatternBans(const TaikoBeatmap& map,const std::vector<Phrase>& phras
                     auto state=prior;
                     // Keep the chosen musical route when it is compatible
                     // with the restrictions; do not make a new hard rule.
-                    if (h!=original) state.cost+=2.*weights[W::Motifs];
+                    if (h!=original) ++state.changedNotes;
                     state.cost+=NoteCost(h,p,j,map.notes,state.hands,style);
                     state.parent=static_cast<std::uint8_t>(parent);
                     state.variant=static_cast<std::uint8_t>(h);
@@ -1440,6 +1501,17 @@ bool GenerateTaikoPatterns(const TaikoBeatmap& map,const TaikoOptions& options,
         RefineAccents(map,phrases,plan,cancelled,true);
         if (TaikoCancelled(cancelled) || !ResolveMotifArticulation(map,phrases,options.style,plan,cancelled))
             return false;
+    }
+    // Reconciliation can change a phrase boundary after orientation. Try
+    // whole-phrase orientations again before altering individual notes.
+    if (options.variation==TaikoVariation::Transform) {
+        taiko::PatternHistory history;
+        bool invalid=false;
+        for (const auto& phrase:plan) for (auto h:phrase.played) {
+            invalid|=(history.Events(h)&options.weights.ForbiddenEvents())!=0;
+            history.Push(h);
+        }
+        if (invalid) OptimizePlan(map,phrases,options.style,plan,cancelled);
     }
     if (TaikoCancelled(cancelled) || !EnforcePatternBans(map,phrases,options.style,plan,cancelled)) return false;
     if (TaikoCancelled(cancelled)) return false;

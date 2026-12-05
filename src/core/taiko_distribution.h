@@ -48,6 +48,12 @@ struct PatternHistory {
     double Add(Heading h,const TaikoWeights& weights) noexcept {
         const auto mask=Events(h);
         Push(h);
+        // Always track the mandatory rule, even at default distribution
+        // settings. Optional costs are still skipped on the common path.
+        if (!weights.HasDistribution()) {
+            violations+=bool(mask&TaikoWeights::reversalEvent);
+            return 0.;
+        }
         double cost=0;
         for (int i=0;i<TaikoWeights::rateCount;++i)
             if (mask&(1u<<i)) {

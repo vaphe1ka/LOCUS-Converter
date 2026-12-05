@@ -23,6 +23,7 @@ std::vector<H> Convert(const TaikoBeatmap& map,const TaikoOptions& options={},
     std::string error;
     Check(ConvertOsuTaiko(map,options,chart,error,audio));
     Check(map.notes.size()==chart.route.turns.size());
+    Check(!FirstReversal(chart.route));
     std::vector<H> headings;
     for (std::size_t i=0;i<map.notes.size();++i) {
         Check(chart.route.turns[i].timeMs==map.notes[i].timeMs);
@@ -39,10 +40,9 @@ void Playability() {
     Check(taiko::kPlayabilityWeight>1.0);
     Check(ReadingTransition(1,2,.1)<ReadingTransition(1,1,.1));
     Check(ReadingTransition(3,3,.1)>ReadingTransition(1,1,.1));
-    Check(ReadingTransition(1,4,.1)>ReadingTransition(1,2,.1));
-    Check(ReadingTransition(1,1,.1)>ReadingTransition(1,4,.1));
+    Check(ReadingTransition(1,4,.1)==0.); // ranked as a hard ban instead
     Check(ReadingTransition(1,1,.05)>ReadingTransition(1,1,.25));
-    Check(ReadingTransition(1,4,.05)>ReadingTransition(1,4,.25));
+    Check(ReadingTransition(1,2,.05)>ReadingTransition(1,2,.25));
     Check(ChordContext(.05,.25)>ChordContext(.25,.25));
     Check(ChordContext(.25,.05)>ChordContext(.25,.25));
     Check(ChordContext(.149,.25)>ChordContext(.151,.25));
@@ -61,14 +61,11 @@ void Playability() {
     ReadingState straight;
     straight.Add(H::Right,125);
     Check(straight.Add(H::Right,125)>0);
-    ReadingState reversal;
-    reversal.Add(H::Right,125);
-    Check(reversal.Add(H::Left,125)>corner);
     ReadingState trill;
     trill.Add(H::Right,125);
-    const auto initial=trill.Add(H::Left,125);
+    const auto initial=trill.Add(H::Up,125);
     trill.Add(H::Right,125);
-    const auto repeated=trill.Add(H::Left,125);
+    const auto repeated=trill.Add(H::Up,125);
     Check(repeated>0);
     // The repeated transition discount is bounded, even when geometry adds
     // clutter. A final invisible turn is still scored.
@@ -152,7 +149,12 @@ void PatternDistribution() {
     Check(h.Events(H::Left)&EventBit(PatternEvent::Stream));
     TaikoOptions options;
     auto& w=options.weights;
-    Check(!w.HasDistribution() && !w.ForbiddenEvents());
+    Check(!w.HasDistribution() && w.ForbiddenEvents()==TaikoWeights::reversalEvent);
+    w.Set(TaikoWeight::RateReversals,10.);
+    Check(w.Value(TaikoWeight::RateReversals)==0. && w.ForbiddenEvents()==TaikoWeights::reversalEvent);
+    PatternHistory mandatory;
+    mandatory.Add(H::UpRight,w); mandatory.Add(H::DownLeft,w);
+    Check(mandatory.violations==1);
     w.Set(TaikoWeight::RateJacks,.5);
     Check(w.EventCost(static_cast<int>(PatternEvent::Jack))>0.);
     w.Set(TaikoWeight::RateJacks,2.);
@@ -163,7 +165,7 @@ void PatternDistribution() {
     banned.Add(H::Up,w); banned.Add(H::Up,w);
     Check(banned.violations==1 && w.EventCost(static_cast<int>(PatternEvent::Jack))==0.);
     w.Set(TaikoWeight::RateJacks,1.);
-    Check(!w.HasDistribution() && !w.ForbiddenEvents());
+    Check(!w.HasDistribution() && w.ForbiddenEvents()==TaikoWeights::reversalEvent);
     TaikoBeatmap map;
     map.timing={{0,800,100,4}};
     for (int i=0;i<32;++i) map.notes.push_back({i*400,i%3==1,false});
@@ -207,6 +209,11 @@ void ConversionWeights() {
     TaikoOptions settings;
     for (int i=0;i<TaikoWeights::count;++i) {
         const auto key=static_cast<TaikoWeight>(i);
+        if (TaikoWeights::LegacyReversalWeight(key)) {
+            settings.weights.Set(key,10.);
+            Check(settings.weights.Value(key)==TaikoWeights::Default(key));
+            continue;
+        }
         settings.weights.Set(key,1000.);
         Check(settings.weights.Value(key)==10.);
         settings.weights.Set(key,-1.);
@@ -660,8 +667,27 @@ int main() {
         Check(slow.route.turns[i].timeMs==source.notes[i].timeMs);
         Check(fast.route.turns[i].direction==expected[i]);
     }
+    Check(!FirstReversal(fast.route) && !FirstReversal(slow.route));
     Check(slow.route.turns[2].direction==Heading::UpRight);
     Check(slow.route.turns[8].direction==Heading::Left);
+    // Classic may skip opposite virtual slots (including at tempo changes).
+    // Repeated same-slot notes retain their chosen direction and times.
+    TaikoBeatmap skipped;
+    skipped.timing={{0,500,125,4}};
+    skipped.notes={{0,false,false},{25,false,false},{500,false,false},{525,false,false},
+                   {1000,false,false},{1025,false,false},{1125,false,false}};
+    for (auto grid:{TaikoGrid::Automatic,TaikoGrid::HalfSpeed})
+        for (auto style:{TaikoStyle::Musical,TaikoStyle::Flow,TaikoStyle::Classic})
+            for (auto variation:{TaikoVariation::Literal,TaikoVariation::Transform}) {
+                TaikoOptions opt{grid,style,variation};
+                opt.weights.Set(TaikoWeight::RateReversals,10.);
+                const auto layout=Convert(skipped,opt);
+                Check(layout==Convert(skipped,opt));
+                if (style==TaikoStyle::Classic) {
+                    Check(layout[0]==layout[1] && layout[2]==layout[3] && layout[4]==layout[5]);
+                    Check(IsDiagonal(layout[0]) && IsDiagonal(layout[2]) && IsDiagonal(layout[4]));
+                }
+            }
     TaikoBeatmap coloured;
     Check(ParseOsuTaiko(header+"[TimingPoints]\n0,500,3,0,0,100,1,0\n"
           "[HitObjects]\n0,0,900,1,12\n0,0,100,1,0\n0,0,350,1,2\n0,0,450,8,4\n",coloured,error));
