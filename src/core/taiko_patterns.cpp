@@ -1015,6 +1015,13 @@ bool ResolveMotifArticulation(const TaikoBeatmap& map,const std::vector<Phrase>&
         for (int pass=0;pass<2 && best.first && !selected.empty();++pass) {
             const Shape seed=selected;
             const auto prior=best;
+            // A disjoint two-voice mapping must remain disjoint. Preserve
+            // the other voice's key set when repairing an existing motif.
+            std::array<unsigned,2> voiceMasks{};
+            const auto& voice=phrases[group.occurrences.front().index].voice;
+            for (std::size_t j=0;j<seed.size();++j)
+                voiceMasks[voice[j]]|=HeadingArrowMask(seed[j]);
+            const bool distinctVoices=voiceMasks[0] && voiceMasks[1] && !(voiceMasks[0]&voiceMasks[1]);
             std::vector<std::size_t> positions{0,seed.size()-1};
             for (std::size_t j=1;j<seed.size();++j) if (IsOppositeHeading(seed[j-1],seed[j])) {
                 positions.push_back(j-1);positions.push_back(j);break;
@@ -1026,6 +1033,7 @@ bool ResolveMotifArticulation(const TaikoBeatmap& map,const std::vector<Phrase>&
                 for (int k:{2,-2,4}) {
                     auto variant=seed;
                     variant[j]=RotateHeading(variant[j],k);
+                    if (distinctVoices && (HeadingArrowMask(variant[j])&voiceMasks[!voice[j]])) continue;
                     if (!audition(variant)) return false;
                 }
             }
@@ -1152,7 +1160,7 @@ constexpr double prefixBalance=.65, finalBalance=2.0;
 
 void OptimizePlan(const TaikoBeatmap& map,const std::vector<Phrase>& phrases,
                           TaikoStyle style,std::vector<PlannedPhrase>& plan,
-                          const std::atomic<bool>* cancelled) {
+                          const std::atomic<bool>* cancelled,bool searchFamilies=true) {
     if (plan.size()<2) return;
     constexpr double changeCost=1.25;
     // Zero motif preference explicitly opts out of cross-phrase theme links.
@@ -1178,7 +1186,7 @@ void OptimizePlan(const TaikoBeatmap& map,const std::vector<Phrase>& phrases,
         if (incomingTheme && themes[i].mismatch[0][0]) ++baseline.themeBreaks;
         candidates.clear();
         const auto& alternatives=plan[i].alternatives;
-        const bool allowAlternatives=style==TaikoStyle::Musical &&
+        const bool allowAlternatives=searchFamilies && style==TaikoStyle::Musical &&
             !incomingTheme && !outgoingTheme && !plan[i].lockedArticulation && plan[i].motif &&
             plan[i].motif->uses==1 && !plan[i].motif->reference;
         const auto families=allowAlternatives ? alternatives.size()+1 : std::size_t(1);
@@ -1317,7 +1325,8 @@ bool EnforcePatternBans(const TaikoBeatmap& map,const std::vector<Phrase>& phras
             const auto original=plan[i].played[j];
             choices.clear();
             for (auto h:headings) {
-                if (IsDiagonal(h) && !taiko::AllowsDiagonal(weights,p.accent[j])) continue;
+                if (IsDiagonal(h) && !taiko::AllowsDiagonal(weights,p.accent[j]) &&
+                    !(IsDiagonal(original) && weights.Value(W::RateDiagonals)>0.)) continue;
                 for (std::size_t parent=0;parent<beam.size();++parent) {
                     const auto& prior=beam[parent];
                     if (prior.hands.patterns.Events(h)&forbidden) continue;
@@ -1511,7 +1520,9 @@ bool GenerateTaikoPatterns(const TaikoBeatmap& map,const TaikoOptions& options,
             invalid|=(history.Events(h)&options.weights.ForbiddenEvents())!=0;
             history.Push(h);
         }
-        if (invalid) OptimizePlan(map,phrases,options.style,plan,cancelled);
+        // The first pass may have consumed an alternative family by move;
+        // never reuse that storage after shared articulation has settled.
+        if (invalid) OptimizePlan(map,phrases,options.style,plan,cancelled,false);
     }
     if (TaikoCancelled(cancelled) || !EnforcePatternBans(map,phrases,options.style,plan,cancelled)) return false;
     if (TaikoCancelled(cancelled)) return false;

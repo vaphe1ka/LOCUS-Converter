@@ -241,6 +241,20 @@ int main() {
     Check(SavePreset(preset,options,error),error);
     TaikoOptions loaded;
     Check(LoadPreset(preset,loaded,error) && options==loaded,"preset round trip");
+    // Old v1 presets may explicitly reward reversals. Keep all other
+    // fields unchanged, but never let a legacy slot restore the mechanic.
+    {
+        std::ofstream out(preset);
+        out<<"{\"version\":1,\"style\":0,\"grid\":0,\"variation\":0,\"weights\":[";
+        for (int i=0;i<TaikoWeights::count;++i) {
+            if (i) out<<',';
+            const auto key=static_cast<TaikoWeight>(i);
+            out<<(TaikoWeights::LegacyReversalWeight(key)?10.:options.weights.Value(key));
+        }
+        out<<"]}";
+    }
+    Check(LoadPreset(preset,loaded,error) && options==loaded &&
+        loaded.weights.Value(TaikoWeight::RateReversals)==0.,"legacy reversal preferences ignored");
     { std::ofstream out(preset); out<<"{}"; }
     Check(!LoadPreset(preset,loaded,error) && options==loaded,"failed load preserves options");
     const auto normalizedSource=Open(mislabeled,error);

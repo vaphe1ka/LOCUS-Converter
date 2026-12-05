@@ -169,7 +169,8 @@ take precedence over motif identity; the constrained
 fallback can alter individual notes rather than violate a prohibition.
 Shared articulation first tries a bounded common seam repair across all
 occurrences, keeping chord positions and inherited notes fixed. Transform
-mode retries whole-phrase orientation before resorting to individual edits;
+mode retries whole-phrase orientation (without replacing skeleton families)
+before resorting to individual edits;
 the final constrained beam prioritizes fewer changes to the chosen route. This index is bounded by phrase length (24 hits),
 not by all pairs of phrases.
 
