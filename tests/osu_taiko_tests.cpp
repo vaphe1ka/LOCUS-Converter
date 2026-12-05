@@ -542,6 +542,11 @@ void MusicalPatterns() {
             auto& group=map.notes[i].rim ? kat : don;
             group|=HeadingArrowMask(musical[i]);
         }
+        if ((don&kat)!=0 || !don || !kat) {
+            std::cerr<<"mixed voice motif at "<<start<<": ";
+            for (std::size_t i=start;i<start+5;++i) std::cerr<<static_cast<int>(musical[i])<<' ';
+            std::cerr<<'\n';
+        }
         Check((don&kat)==0 && don!=0 && kat!=0);
     }
     const auto literal=Convert(map,{TaikoGrid::Automatic,TaikoStyle::Musical,TaikoVariation::Literal});

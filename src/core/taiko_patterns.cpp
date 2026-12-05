@@ -330,14 +330,21 @@ double MusicalFit(Gesture g,const Phrase& p,TaikoStyle style) {
 }
 
 // Keep disjoint adjacent key pairs for the two source voices. Find the
-// closest legal articulation to their original alternating strokes, also
-// allowing the phrase to repeat literally without a reversal at the seam.
-Shape ComposeTwoVoices(const Phrase& phrase) {
+// closest legal articulation to the original alternating strokes. Only
+// literal repeats need the cyclic seam constraint; transformed repeats
+// can keep a more natural open gesture and solve their seam by orientation.
+Shape ComposeTwoVoices(const Phrase& phrase,bool cyclic=false,bool echo=false,unsigned phase=0) {
     constexpr H pairs[2][2]={{H::Left,H::Up},{H::Right,H::Down}};
     const auto n=phrase.voice.size();
-    std::array<unsigned,2> strokes{};
+    std::array<unsigned,2> strokes{{0,phase}};
     std::vector<unsigned> preferred(n);
-    for (std::size_t j=0;j<n;++j) preferred[j]=strokes[phrase.voice[j]]++%2;
+    for (std::size_t j=0;j<n;++j) {
+        const bool same=j && phrase.voice[j]==phrase.voice[j-1];
+        const bool doublet=same && (j==1 || phrase.voice[j-2]!=phrase.voice[j]) &&
+            (j+1==n || phrase.voice[j+1]!=phrase.voice[j]);
+        if (echo && same && (doublet || phrase.echoSecond[j])) preferred[j]=preferred[j-1];
+        else preferred[j]=strokes[phrase.voice[j]]++%2;
+    }
     const auto heading=[&](std::size_t j,unsigned k){return pairs[phrase.voice[j]][k];};
     constexpr int inf=1000000;
     int best=inf;
@@ -356,7 +363,7 @@ Shape ComposeTwoVoices(const Phrase& phrase) {
             cost=next;
         }
         for (unsigned last=0;last<2;++last) {
-            if (IsOppositeHeading(heading(n-1,last),heading(0,first)) || cost[last]>=best) continue;
+            if ((cyclic && IsOppositeHeading(heading(n-1,last),heading(0,first))) || cost[last]>=best) continue;
             best=cost[last];result.resize(n);
             auto k=last;
             for (std::size_t j=n;j>0;--j) {
@@ -1433,7 +1440,18 @@ bool GenerateTaikoPatterns(const TaikoBeatmap& map,const TaikoOptions& options,
             }
             for (auto g:gestures) {
                 if (g==Gesture::TwoVoices && (options.style!=TaikoStyle::Musical || p.switches==0)) continue;
-                auto composed=Compose(g,p);
+                std::vector<Shape> layouts;
+                if (g==Gesture::TwoVoices) {
+                    const bool cyclic=options.variation==TaikoVariation::Literal && motif.uses>1;
+                    // Both relative pair phases and echo doublets compete
+                    // under the unchanged music/physical objective.
+                    for (bool echo:{false,true}) for (unsigned phase:{0u,1u}) {
+                        auto shape=ComposeTwoVoices(p,cyclic,echo,phase);
+                        if (std::find(layouts.begin(),layouts.end(),shape)==layouts.end())
+                            layouts.push_back(std::move(shape));
+                    }
+                } else layouts.push_back(Compose(g,p));
+                for (auto& composed:layouts) {
                 // Align the independent candidate to the reference modulo
                 // square symmetry before comparing its matched positions.
                 // A rotated copy is not a different musical shape.
@@ -1471,6 +1489,7 @@ bool GenerateTaikoPatterns(const TaikoBeatmap& map,const TaikoOptions& options,
                     for (int s=0;s<8;++s)
                         Consider(base,s,p,map.notes,hands,options.style,prior,candidate);
                     OfferChoice(std::move(candidate),best,alternatives);
+                }
                 }
             }
             if (options.style==TaikoStyle::Musical && options.weights.Value(W::Composition)>0)
